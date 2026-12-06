@@ -770,7 +770,8 @@ function game_loop(this::MainLoop, startTime::Ref{UInt64} = Ref(UInt64(0)), last
 				deleteat!(JulGame.Coroutines, findfirst(x -> x == coroutine_to_remove, JulGame.Coroutines))
 			end
 			
-			if !JulGame.IS_EDITOR	
+			if !JulGame.IS_EDITOR
+				JulGame.Rendering.render_world_passes!()
 				render_scene_sprites_and_shapes(this, this.scene.camera)
 			end
 			
@@ -1043,6 +1044,7 @@ function game_loop(this::MainLoop, startTime::Ref{UInt64} = Ref(UInt64(0)), last
 
 	function JulGame.cleanup_sdl_resources()
 		SDL2.SDL_ClearError()
+		JulGame.Rendering.cleanup_world_render_passes!()
 		@debug "Closing window"
 		if JulGame.Renderer != Ptr{SDL2.SDL_Renderer}(C_NULL) && JulGame.Renderer != C_NULL
 			@debug "Destroying renderer: $(JulGame.Renderer)"

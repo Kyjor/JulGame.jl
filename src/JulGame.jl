@@ -158,6 +158,10 @@ module JulGame
     using .Rendering
     export Rendering
 
+    include("engine/Retro3D/Retro3D.jl")
+    using .Retro3DModule
+    export Retro3DModule
+
     include("MainLoop.jl") 
     using .MainLoopModule: MainLoop, mark_input_layer_order_dirty!
     export MainLoop, mark_input_layer_order_dirty!
