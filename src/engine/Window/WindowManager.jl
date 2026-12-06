@@ -240,7 +240,7 @@ module WindowManagerModule
             return
         end
         
-        result = SDL2.SDL_GL_SetSwapInterval(enabled ? 1 : 0)
+        result = SDL2.SDL_RenderSetVSync(JulGame.Renderer, enabled ? 1 : 0)
         if result == 0
             this.isVsyncEnabled = enabled
             @debug "VSync $(enabled ? "enabled" : "disabled")"
