@@ -14,6 +14,19 @@ function retro3d_test_map()
     return Retro3D.Retro3DMap(5, 5, cells)
 end
 
+function retro3d_open_map(width::Int, height::Int)
+    cells = fill(UInt8(0), width * height)
+    for x in 1:width
+        cells[x] = 0x01
+        cells[(height - 1) * width + x] = 0x01
+    end
+    for y in 1:height
+        cells[(y - 1) * width + 1] = 0x01
+        cells[(y - 1) * width + width] = 0x01
+    end
+    return Retro3D.Retro3DMap(width, height, cells)
+end
+
 @testset "Retro3D map bounds" begin
     map = retro3d_test_map()
     @test map.width == 5
@@ -50,6 +63,57 @@ end
 
     Retro3D.rotate!(camera, Float32(pi / 2))
     @test camera.heading ≈ Float32(pi / 2)
+end
+
+@testset "Retro3D billboard projection" begin
+    map = retro3d_open_map(8, 8)
+    camera = Retro3D.Retro3DCamera(2.5f0, 3.5f0; heading=0.0f0)
+    renderer = Retro3D.Retro3DRenderer(map, camera, 32, 24; max_sprites=2)
+    sprite_color = UInt32(0xe94f37ff)
+    Retro3D.add_sprite!(renderer, Retro3D.Retro3DSprite(5.5f0, 4.5f0, 1.0f0, sprite_color))
+
+    @test Retro3D.render_frame!(renderer) === nothing
+    @test renderer.framebuffer[12 * 32 + 25 + 1] == sprite_color
+    @test renderer.framebuffer[12 * 32 + 16 + 1] != sprite_color
+end
+
+@testset "Retro3D billboard wall occlusion" begin
+    width = 7
+    height = 5
+    cells = fill(UInt8(0), width * height)
+    for x in 1:width
+        cells[x] = 0x01
+        cells[(height - 1) * width + x] = 0x01
+    end
+    for y in 1:height
+        cells[(y - 1) * width + 1] = 0x01
+        cells[(y - 1) * width + width] = 0x01
+    end
+    cells[(3 - 1) * width + 4] = 0x02
+    map = Retro3D.Retro3DMap(width, height, cells)
+    camera = Retro3D.Retro3DCamera(2.5f0, 2.5f0; heading=0.0f0)
+    renderer = Retro3D.Retro3DRenderer(map, camera, 32, 24; max_sprites=2)
+    sprite_color = UInt32(0x30d5c8ff)
+    Retro3D.add_sprite!(renderer, Retro3D.Retro3DSprite(5.5f0, 2.5f0, 1.0f0, sprite_color))
+
+    Retro3D.render_frame!(renderer)
+    @test renderer.column_depth[16] ≈ 0.5f0
+    @test renderer.framebuffer[12 * 32 + 16 + 1] != sprite_color
+    @test !any(==(sprite_color), renderer.framebuffer)
+end
+
+@testset "Retro3D sprite rendering uses preallocated scratch" begin
+    map = retro3d_open_map(8, 8)
+    camera = Retro3D.Retro3DCamera(2.5f0, 3.5f0; heading=0.0f0)
+    renderer = Retro3D.Retro3DRenderer(map, camera, 32, 24; max_sprites=4)
+    Retro3D.add_sprite!(renderer, Retro3D.Retro3DSprite(5.5f0, 3.5f0, 1.0f0, UInt32(0xe94f37ff)))
+    Retro3D.add_sprite!(renderer, Retro3D.Retro3DSprite(6.5f0, 5.0f0, 0.7f0, UInt32(0x30d5c8ff)))
+
+    Retro3D.render_frame!(renderer)
+    allocated_bytes = @allocated Retro3D.render_frame!(renderer)
+    @test allocated_bytes == 0
+    @test renderer.sprite_buffer.count == 2
+    @test renderer.sprite_buffer.sorted_depths[1] >= renderer.sprite_buffer.sorted_depths[2]
 end
 
 @testset "Retro3D in-place frame rendering" begin

@@ -11,9 +11,16 @@ mutable struct Retro3DRenderer
     height::Int32
     framebuffer::Vector{UInt32}
     column_depth::Vector{Float32}
+    sprite_buffer::Retro3DSpriteBuffer
 end
 
-function Retro3DRenderer(map::Retro3DMap, camera::Retro3DCamera, width::Integer, height::Integer)
+function Retro3DRenderer(
+    map::Retro3DMap,
+    camera::Retro3DCamera,
+    width::Integer,
+    height::Integer;
+    max_sprites::Integer=64,
+)
     if width <= 0 || height <= 0 || width > typemax(Int32) || height > typemax(Int32)
         throw(ArgumentError("Retro3DRenderer dimensions must be positive Int32 values"))
     end
@@ -31,7 +38,16 @@ function Retro3DRenderer(map::Retro3DMap, camera::Retro3DCamera, width::Integer,
         Int32(height),
         Vector{UInt32}(undef, pixel_count),
         Vector{Float32}(undef, Int(width)),
+        Retro3DSpriteBuffer(max_sprites),
     )
+end
+
+function add_sprite!(renderer::Retro3DRenderer, sprite::Retro3DSprite)
+    return add_sprite!(renderer.sprite_buffer, sprite)
+end
+
+function clear_sprites!(renderer::Retro3DRenderer)
+    return clear_sprites!(renderer.sprite_buffer)
 end
 
 @inline function _cast_ray(
@@ -124,6 +140,103 @@ end
     return _rgba8888(red, green, blue, 0xff)
 end
 
+function _draw_sprite!(
+    renderer::Retro3DRenderer,
+    sprite::Retro3DSprite,
+    depth::Float32,
+    sine::Float32,
+    cosine::Float32,
+    plane_scale::Float32,
+)
+    width = Int(renderer.width)
+    height = Int(renderer.height)
+    camera = renderer.camera
+    delta_x = sprite.x - camera.x
+    delta_y = sprite.y - camera.y
+    lateral = -sine * delta_x + cosine * delta_y
+    focal_length = Float32(width) / (2.0f0 * plane_scale)
+    center_x = Float32(width) * 0.5f0 + lateral * focal_length / depth
+    center_y = Float32(height) * 0.5f0
+    sprite_height = sprite.scale * focal_length / depth
+    if !isfinite(center_x) || !isfinite(sprite_height) || sprite_height <= 0.0f0
+        return nothing
+    end
+
+    half_height = sprite_height * 0.5f0
+    half_width = half_height * 0.7f0
+    left_edge = center_x - half_width
+    right_edge = center_x + half_width
+    top_edge = center_y - half_height
+    bottom_edge = center_y + half_height
+    if right_edge < 0.0f0 || left_edge >= Float32(width) || bottom_edge < 0.0f0 || top_edge >= Float32(height)
+        return nothing
+    end
+
+    left = left_edge <= 0.0f0 ? 0 : floor(Int, left_edge)
+    right = right_edge >= Float32(width) ? width - 1 : ceil(Int, right_edge)
+    top = top_edge <= 0.0f0 ? 0 : floor(Int, top_edge)
+    bottom = bottom_edge >= Float32(height) ? height - 1 : ceil(Int, bottom_edge)
+    framebuffer = renderer.framebuffer
+    column_depth = renderer.column_depth
+    @inbounds for screen_x in left:right
+        if depth < column_depth[screen_x + 1]
+            normalized_x = (Float32(screen_x) + 0.5f0 - center_x) / half_width
+            for screen_y in top:bottom
+                normalized_y = (Float32(screen_y) + 0.5f0 - center_y) / half_height
+                if normalized_x * normalized_x + normalized_y * normalized_y <= 1.0f0
+                    framebuffer[screen_y * width + screen_x + 1] = sprite.color
+                end
+            end
+        end
+    end
+    return nothing
+end
+
+function _render_sprites!(renderer::Retro3DRenderer, sine::Float32, cosine::Float32, plane_scale::Float32)
+    buffer = renderer.sprite_buffer
+    sorted_indices = buffer.sorted_indices
+    sorted_depths = buffer.sorted_depths
+    sprite_count = 0
+    camera = renderer.camera
+
+    @inbounds for sprite_index in 1:Int(buffer.count)
+        sprite = buffer.sprites[sprite_index]
+        if !sprite.active
+            continue
+        end
+
+        delta_x = sprite.x - camera.x
+        delta_y = sprite.y - camera.y
+        depth = delta_x * cosine + delta_y * sine
+        if depth <= 1.0f-4 || !isfinite(depth)
+            continue
+        end
+
+        sprite_count += 1
+        insertion_index = sprite_count
+        while insertion_index > 1 && sorted_depths[insertion_index - 1] < depth
+            sorted_depths[insertion_index] = sorted_depths[insertion_index - 1]
+            sorted_indices[insertion_index] = sorted_indices[insertion_index - 1]
+            insertion_index -= 1
+        end
+        sorted_depths[insertion_index] = depth
+        sorted_indices[insertion_index] = Int32(sprite_index)
+    end
+
+    @inbounds for sorted_index in 1:sprite_count
+        sprite = buffer.sprites[Int(sorted_indices[sorted_index])]
+        _draw_sprite!(renderer, sprite, sorted_depths[sorted_index], sine, cosine, plane_scale)
+    end
+    return nothing
+end
+
+"""Render active billboards into the existing framebuffer using the current wall-depth buffer."""
+function render_sprites!(renderer::Retro3DRenderer)
+    sine, cosine = sincos(renderer.camera.heading)
+    plane_scale = tan(renderer.camera.fov * 0.5f0)
+    return _render_sprites!(renderer, sine, cosine, plane_scale)
+end
+
 const _RETRO3D_SKY_COLOR = UInt32(0x263d5cff)
 const _RETRO3D_FLOOR_COLOR = UInt32(0x322b24ff)
 
@@ -164,5 +277,6 @@ function render_frame!(renderer::Retro3DRenderer)
         end
     end
 
+    _render_sprites!(renderer, sine, cosine, plane_scale)
     return nothing
 end

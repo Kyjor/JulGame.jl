@@ -4,11 +4,13 @@ module Retro3DModule
 
     include("Map.jl")
     include("Camera.jl")
+    include("Sprites.jl")
     include("Raycaster.jl")
     include("SDLTexture.jl")
 
     export Retro3DMap, map_in_bounds, tile_at
     export Retro3DCamera, move_forward!, strafe!, rotate!
-    export RayHit, Retro3DRenderer, cast_ray, render_frame!
+    export Retro3DSprite, Retro3DSpriteBuffer, add_sprite!, clear_sprites!
+    export RayHit, Retro3DRenderer, cast_ray, render_frame!, render_sprites!
     export Retro3DRenderPass, create_render_pass, destroy_render_pass!
 end
