@@ -1,16 +1,35 @@
 abstract type Script end
 
-function Base.getproperty(script::Script, property::Symbol)
-    if isa(getfield(script, property), EditorExport)
-        return getfield(script, property).value
-    end
-
-    return getfield(script, property)
+# Behind these two functions so that a script type that overrides `getproperty` / `setproperty!` can still reach them.
+# Kept to a single call. Interface types (`IEnemy`, …) also define `getproperty`, so a `Script` receiver is a
+# multi-method call. That call inlines only while every method is small: the switch over concrete scripts lives in
+# `_script_getproperty` / `_script_setproperty!`, which a trimmed build does not inline back into these.
+Base.@constprop :aggressive @inline function Base.getproperty(script::Script, property::Symbol)
+    return _script_getproperty(ErasedTarget(script), Val(property))
 end
 
-function Base.setproperty!(script::Script, property::Symbol, value)
-    field = findfirst(f->f==property, fieldnames(typeof(script)))
-    field_type = fieldtype(typeof(script), field)
+Base.@constprop :aggressive @inline function Base.setproperty!(script::Script, property::Symbol, value)
+    # Box `value` so the outlined switch is a concrete invoke even when `value` is only known as `Script`.
+    _script_setproperty!(ErasedTarget(script), Val(property), ErasedTarget(value))
+    return value
+end
+
+Base.@constprop :aggressive @inline function script_getproperty(script::Script, property::Symbol)
+    # Every script's `parent` is the entity it is attached to; asserting that keeps `this.parent.x` inferable
+    if property === :parent
+        return getfield(script, :parent)::Union{IEntity, Ptr{Nothing}}
+    end
+
+    value = getfield(script, property)
+    if value isa EditorExport
+        return getfield(value, :value)
+    end
+
+    return value
+end
+
+Base.@constprop :aggressive @inline function script_setproperty!(script::Script, property::Symbol, value)
+    field_type = fieldtype(typeof(script), property)
 
     if field_type <: EditorExport
         setfield!(script, property, EditorExport(value))

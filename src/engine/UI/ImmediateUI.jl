@@ -11,10 +11,18 @@ module ImmediateUIModule
     export immediate_text, immediate_button, immediate_rect, immediate_image, manage_all_immediate_components, cleanup_all_immediate_components, remove_immediate_component, set_immediate_component_lifetime
 
     # Dictionary to store active immediate UI components by their id and type
-    const IMMEDIATE_UI_CACHE = Dict{String, Any}()
+    mutable struct ImmediateEntry
+        element::JulGame.IUIElement
+        lifetime::Int
+    end
+
+    const IMMEDIATE_UI_CACHE = Dict{String, ImmediateEntry}()
     
     # Stores the last update timestamp for each component
-    const IMMEDIATE_UI_TIMESTAMPS = Dict{String, UInt64}()
+    const IMMEDIATE_UI_TIMESTAMPS = Dict{String, UInt32}()
+
+    # `SDL_GetTicks` is `UInt32`. Storing it in a `UInt64` calls `convert`, which trim misses.
+    _ui_ticks()::UInt32 = SDL2.SDL_GetTicks()
     const IMMEDIATE_UI_FRAME_COUNT = Dict{String, Int}()
     
     # Lifetime constants:
@@ -23,7 +31,36 @@ module ImmediateUIModule
     # >= 0: Lifetime in milliseconds before an unused immediate component is removed
     const DEFAULT_LIFETIME = -1
     const INFINITE_LIFETIME = -2
-    last_timestamp = 0
+
+    # `parent` is a union field. Assigning a concrete parent calls convert under trim.
+    function _as_parent_field(parent::P) where {P}
+        if parent isa Nothing
+            return parent
+        elseif parent isa JulGame.IUIElement
+            return parent
+        elseif parent isa JulGame.IEntity
+            return parent
+        elseif parent isa JulGame.ISprite
+            return parent
+        else
+            return nothing
+        end
+    end
+
+    function _parent_changed(current, parent::P) where {P}
+        if parent isa Nothing
+            return !(current isa Nothing)
+        elseif parent isa JulGame.IEntity
+            return !(current isa JulGame.IEntity) || current !== parent
+        elseif parent isa JulGame.IUIElement
+            return !(current isa JulGame.IUIElement) || current !== parent
+        elseif parent isa JulGame.ISprite
+            return !(current isa JulGame.ISprite) || current !== parent
+        else
+            return true
+        end
+    end
+    last_timestamp::Int = 0
 
     """
     immediate_text(id::String, text::String; 
@@ -33,9 +70,9 @@ module ImmediateUIModule
         isWorldEntity::Bool=false, 
         layer::Int=0,
         position::Math.Vector2 = Math.Vector2(0,0), 
-        clickEvents::Vector{Function} = Function[],
-        hoverEnterEvents::Vector{Function} = Function[],
-        hoverExitEvents::Vector{Function} = Function[],
+        clickEvents = ClickCallback[],
+        hoverEnterEvents = HoverCallback[],
+        hoverExitEvents = HoverCallback[],
         isActive::Bool=true,
         persistentBetweenScenes::Bool=false,
         color::NTuple{4, Int}=(255, 255, 255, 255), 
@@ -56,9 +93,9 @@ module ImmediateUIModule
     - `isWorldEntity::Bool`: Whether this text should be positioned in world space
     - `layer::Int`: Rendering layer (higher values render on top)
     - `position::Math.Vector2`: Position of the text
-    - `clickEvents::Vector{Function}`: Functions to call when clicked
-    - `hoverEnterEvents::Vector{Function}`: Functions to call when hover starts
-    - `hoverExitEvents::Vector{Function}`: Functions to call when hover ends
+    - `clickEvents::Vector{ClickCallback}`: Functions to call when clicked
+    - `hoverEnterEvents::Vector{HoverCallback}`: Functions to call when hover starts
+    - `hoverExitEvents::Vector{HoverCallback}`: Functions to call when hover ends
     - `isActive::Bool`: Whether the text is active/visible
     - `persistentBetweenScenes::Bool`: Whether the text persists between scene changes
     - `color::NTuple{4, Int}`: Color of the text (r,g,b,a)
@@ -71,6 +108,8 @@ module ImmediateUIModule
     # Returns
     The TextBox object
     """
+    # The callbacks are type parameters: an argument that is only passed on is otherwise not specialized, which leaves
+    # its closure type abstract for `juliac --trim`.
     function immediate_text(id::String, text::String = "TextBox"; 
         name::String = "TextBox", 
         anchor::Symbol = :none,
@@ -78,9 +117,9 @@ module ImmediateUIModule
         isWorldEntity::Bool=false, 
         layer::Int=0,
         position::Math.Vector2 = Math.Vector2(0,0), 
-        clickEvent::Union{Function, Nothing}=nothing,
-        hoverEnterEvent::Union{Function, Nothing}=nothing,
-        hoverExitEvent::Union{Function, Nothing}=nothing,
+        clickEvent::C=nothing,
+        hoverEnterEvent::HE=nothing,
+        hoverExitEvent::HX=nothing,
         isActive::Bool=true,
         persistentBetweenScenes::Bool=false,
         color::NTuple{4, Int}=(255, 255, 255, 255), 
@@ -89,19 +128,19 @@ module ImmediateUIModule
         maxLineWidth::Int=0, 
         wrapWords::Bool=true,
         lifetime::Int=DEFAULT_LIFETIME,
-        parent::Union{UI.UIElement, Nothing, JulGame.IEntity, JulGame.ISprite}=nothing,
-    )
+        parent::P=nothing,
+    ) where {C, HE, HX, P}
         
         # Generate a composite ID that includes the component type
         composite_id = "text_$(id)"
         
         # Update timestamp
-        IMMEDIATE_UI_TIMESTAMPS[composite_id] = SDL2.SDL_GetTicks()
+        IMMEDIATE_UI_TIMESTAMPS[composite_id] = _ui_ticks()
         IMMEDIATE_UI_FRAME_COUNT[composite_id] = JulGame.FrameCount
 
         if haskey(IMMEDIATE_UI_CACHE, composite_id)
             # Update existing text component
-            textBox = IMMEDIATE_UI_CACHE[composite_id].element
+            textBox = IMMEDIATE_UI_CACHE[composite_id].element::TextBox
             
             # Only update if something has changed
             needsUpdate = false
@@ -166,8 +205,8 @@ module ImmediateUIModule
                 needsUpdate = true
             end
 
-            if textBox.parent != parent
-                textBox.parent = parent
+            if _parent_changed(textBox.parent, parent)
+                textBox.parent = _as_parent_field(parent)
                 needsUpdate = true
             end 
             
@@ -180,22 +219,22 @@ module ImmediateUIModule
             end
             
             # Ensure the component is in the scene's uiElements
-            if !(textBox in MAIN.scene.uiElements)
-                push!(MAIN.scene.uiElements, textBox)
+            if !(textBox in JulGame.main_loop().scene.uiElements)
+                push!(JulGame.main_loop().scene.uiElements, textBox)
             end
 
             # if doesn't have click events, add click events 
             if clickEvent !== nothing
-                textBox.clickEvents = Function[]
+                textBox.clickEvents = ClickCallback[]
                 UI.add_click_event(textBox, clickEvent)
             end
             if hoverEnterEvent !== nothing
-                textBox.hoverEnterEvents = Function[]
-                push!(textBox.hoverEnterEvents, hoverEnterEvent)
+                textBox.hoverEnterEvents = HoverCallback[]
+                UI.add_hover_enter_event(textBox, hoverEnterEvent)
             end
             if hoverExitEvent !== nothing
-                textBox.hoverExitEvents = Function[]
-                push!(textBox.hoverExitEvents, hoverExitEvent)
+                textBox.hoverExitEvents = HoverCallback[]
+                UI.add_hover_exit_event(textBox, hoverExitEvent)
             end
             
             return textBox
@@ -210,23 +249,23 @@ module ImmediateUIModule
                 isWorldEntity=isWorldEntity,
                 layer=layer,
                 position=position,
-                clickEvents=clickEvent !== nothing ? Function[clickEvent] : Function[],
-                hoverEnterEvents=hoverEnterEvent !== nothing ? Function[hoverEnterEvent] : Function[],
-                hoverExitEvents=hoverExitEvent !== nothing ? Function[hoverExitEvent] : Function[],
+                clickEvents=clickEvent !== nothing ? ClickCallback[clickEvent isa ClickCallback ? clickEvent : ClickCallback(clickEvent)] : ClickCallback[],
+                hoverEnterEvents=hoverEnterEvent !== nothing ? HoverCallback[hoverEnterEvent isa HoverCallback ? hoverEnterEvent : HoverCallback(hoverEnterEvent)] : HoverCallback[],
+                hoverExitEvents=hoverExitEvent !== nothing ? HoverCallback[hoverExitEvent isa HoverCallback ? hoverExitEvent : HoverCallback(hoverExitEvent)] : HoverCallback[],
                 isActive=isActive,
                 persistentBetweenScenes=persistentBetweenScenes,
                 color=color,
                 fontPath=fontPath,
                 fontSize=fontSize,
                 maxLineWidth=maxLineWidth,
-                wrapWords=wrapWords,
-                parent=parent)
+                wrapWords=wrapWords)
+            textBox.parent = _as_parent_field(parent)
             
             # Store in cache
-            IMMEDIATE_UI_CACHE[composite_id] = (element = textBox, lifetime = lifetime)
+            IMMEDIATE_UI_CACHE[composite_id] = ImmediateEntry(textBox, lifetime)
             
             # Add to scene's uiElements
-            push!(MAIN.scene.uiElements, textBox)
+            push!(JulGame.main_loop().scene.uiElements, textBox)
 
             if textBox.anchor.current_state != :none
                 UI.align_to_anchor(textBox)
@@ -238,7 +277,7 @@ module ImmediateUIModule
 
     """
     immediate_button(id::String, text::String, fontPath::String, fontSize::Int, position::Math.Vector2,
-                     width::Int, height::Int, isCentered::Bool=true, callback::Function=() -> nothing;
+                     width::Int, height::Int, isCentered::Bool=true, callback=() -> nothing;
                      buttonUpPath::String="", buttonDownPath::String="", textOffset::Math.Vector2=Math.Vector2(0,0),
                      alpha::Int=255, layer::Int=0, lifetime::Int=DEFAULT_LIFETIME)
 
@@ -265,7 +304,7 @@ module ImmediateUIModule
     # Returns
     The ScreenButton object
     """
-    function immediate_button(id::String, clickEvent::Union{Function, Nothing}=nothing; 
+    @inline function immediate_button(id::String, clickEvent::C=nothing; 
         text::String="", 
         name::String="Button",
         anchor::Symbol=:none,
@@ -278,8 +317,8 @@ module ImmediateUIModule
         isCentered::Bool=true, 
         buttonUpPath::String="", 
         buttonDownPath::String="", 
-        hoverEnterEvent::Union{Function, Nothing}=nothing,
-        hoverExitEvent::Union{Function, Nothing}=nothing,
+        hoverEnterEvent::HE=nothing,
+        hoverExitEvent::HX=nothing,
         forceClickCheck::Bool=false,
         textOffset::Math.Vector2=Math.Vector2(0,0),
         color::NTuple{4, Int}=(255, 255, 255, 255),
@@ -288,14 +327,18 @@ module ImmediateUIModule
         rotation::Float64=0.0,
         layer::Int=0, 
         lifetime::Int=DEFAULT_LIFETIME,
-        parent::Union{UI.UIElement, Nothing, JulGame.IEntity, JulGame.ISprite}=nothing
-    )
+        parent::P=nothing
+    ) where {C, HE, HX, P}
+        return _immediate_button(id, clickEvent, text, name, anchor, anchorOffset, isWorldEntity, fontPath, fontSize, position, size, isCentered, buttonUpPath, buttonDownPath, hoverEnterEvent, hoverExitEvent, forceClickCheck, textOffset, color, isActive, persistentBetweenScenes, rotation, layer, lifetime, parent)
+    end
+
+    function _immediate_button(id::String, clickEvent::C, text::String, name::String, anchor::Symbol, anchorOffset::Math.Vector2, isWorldEntity::Bool, fontPath::String, fontSize::Int, position::Math.Vector2, size::Math.Vector2, isCentered::Bool, buttonUpPath::String, buttonDownPath::String, hoverEnterEvent::HE, hoverExitEvent::HX, forceClickCheck::Bool, textOffset::Math.Vector2, color::NTuple{4, Int}, isActive::Bool, persistentBetweenScenes::Bool, rotation::Float64, layer::Int, lifetime::Int, parent::P) where {C, HE, HX, P}
         
         # Generate a composite ID that includes the component type
         composite_id = "button_$(id)"
         
         # Update timestamp
-        IMMEDIATE_UI_TIMESTAMPS[composite_id] = SDL2.SDL_GetTicks()
+        IMMEDIATE_UI_TIMESTAMPS[composite_id] = _ui_ticks()
         IMMEDIATE_UI_FRAME_COUNT[composite_id] = JulGame.FrameCount
 
         # Center if requested
@@ -306,7 +349,7 @@ module ImmediateUIModule
         
         if haskey(IMMEDIATE_UI_CACHE, composite_id)
             # Update existing button component
-            button = IMMEDIATE_UI_CACHE[composite_id].element
+            button = IMMEDIATE_UI_CACHE[composite_id].element::ScreenButton
             
             # Only update if something has changed
             needsReinitialize = false
@@ -363,8 +406,8 @@ module ImmediateUIModule
                 button.layer = layer
             end
 
-            if button.parent != parent
-                button.parent = parent
+            if _parent_changed(button.parent, parent)
+                button.parent = _as_parent_field(parent)
             end
 
             if button.name != name
@@ -401,23 +444,23 @@ module ImmediateUIModule
             
             # Update click handler
             if clickEvent !== nothing
-                button.clickEvents = Function[]
+                button.clickEvents = ClickCallback[]
                 UI.add_click_event(button, clickEvent)
             end
 
             if hoverEnterEvent !== nothing
-                button.hoverEnterEvents = Function[]
-                push!(button.hoverEnterEvents, hoverEnterEvent)
+                button.hoverEnterEvents = HoverCallback[]
+                UI.add_hover_enter_event(button, hoverEnterEvent)
             end
 
             if hoverExitEvent !== nothing
-                button.hoverExitEvents = Function[]
-                push!(button.hoverExitEvents, hoverExitEvent)
+                button.hoverExitEvents = HoverCallback[]
+                UI.add_hover_exit_event(button, hoverExitEvent)
             end
             
             # Ensure the component is in the scene's uiElements
-            if !(button in MAIN.scene.uiElements)
-                push!(MAIN.scene.uiElements, button)
+            if !(button in JulGame.main_loop().scene.uiElements)
+                push!(JulGame.main_loop().scene.uiElements, button)
             end
             
             return button
@@ -453,9 +496,9 @@ module ImmediateUIModule
                 size=size, 
                 text=text, 
                 textOffset=textOffset, 
-                parent=parent,
                 rotation=rotation
             )
+            button.parent = _as_parent_field(parent)
             
             # Set button properties - These are now handled by the constructor or defaults
             # JulGame.UI.set_color(button; a=color[4]) # Handled by color=color
@@ -468,10 +511,10 @@ module ImmediateUIModule
             end
             
             # Store in cache
-            IMMEDIATE_UI_CACHE[composite_id] = (element = button, lifetime = lifetime)
+            IMMEDIATE_UI_CACHE[composite_id] = ImmediateEntry(button, lifetime)
             
             # Add to scene's uiElements
-            push!(MAIN.scene.uiElements, button)
+            push!(JulGame.main_loop().scene.uiElements, button)
 
             return button
         end
@@ -504,7 +547,7 @@ module ImmediateUIModule
     # Returns
     The Rectangle object
     """
-    function immediate_rect(
+    @inline function immediate_rect(
         id::String;
         name::String = "Rectangle",
         anchor::Symbol = :none,
@@ -512,9 +555,9 @@ module ImmediateUIModule
         isWorldEntity::Bool=false, 
         layer::Int=0,
         position::Math.Vector2 = Math.Vector2(0, 0), 
-        clickEvent::Union{Function, Nothing}=nothing,
-        hoverEnterEvent::Union{Function, Nothing}=nothing,
-        hoverExitEvent::Union{Function, Nothing}=nothing,
+        clickEvent::C=nothing,
+        hoverEnterEvent::HE=nothing,
+        hoverExitEvent::HX=nothing,
         isActive::Bool=true,
         persistentBetweenScenes::Bool=false,
         color::NTuple{4, Int}=(255, 255, 255, 255),
@@ -523,10 +566,36 @@ module ImmediateUIModule
         borderWidth::Int=0, 
         fillMode::Bool=true,
         lifetime::Int=DEFAULT_LIFETIME,
-        parent::Union{UI.UIElement, Nothing, JulGame.IEntity, JulGame.ISprite}=nothing,
+        parent::P=nothing,
         size::Math.Vector2 = Math.Vector2(1, 1),
         forceClickCheck::Bool=false
-    )
+    ) where {C, HE, HX, P}
+        return _immediate_rect(id, name, anchor, anchorOffset, isWorldEntity, layer, position, clickEvent, hoverEnterEvent, hoverExitEvent, isActive, persistentBetweenScenes, color, borderColor, borderRadius, borderWidth, fillMode, lifetime, parent, size, forceClickCheck)
+    end
+
+    function _immediate_rect(
+        id::String,
+        name::String,
+        anchor::Symbol,
+        anchorOffset::Math.Vector2,
+        isWorldEntity::Bool,
+        layer::Int,
+        position::Math.Vector2,
+        clickEvent::C,
+        hoverEnterEvent::HE,
+        hoverExitEvent::HX,
+        isActive::Bool,
+        persistentBetweenScenes::Bool,
+        color::NTuple{4, Int},
+        borderColor::NTuple{4, Int},
+        borderRadius::Int,
+        borderWidth::Int,
+        fillMode::Bool,
+        lifetime::Int,
+        parent::P,
+        size::Math.Vector2,
+        forceClickCheck::Bool
+    ) where {C, HE, HX, P}
         
         # Convert colors to Int32 tuples
         color = (color[1],
@@ -548,11 +617,11 @@ module ImmediateUIModule
         composite_id = "rect_$(id)"
         
         # Update timestamp
-        IMMEDIATE_UI_TIMESTAMPS[composite_id] = SDL2.SDL_GetTicks()
+        IMMEDIATE_UI_TIMESTAMPS[composite_id] = _ui_ticks()
         IMMEDIATE_UI_FRAME_COUNT[composite_id] = JulGame.FrameCount
         if haskey(IMMEDIATE_UI_CACHE, composite_id)
             # Update existing rect component
-            rect = IMMEDIATE_UI_CACHE[composite_id].element
+            rect = IMMEDIATE_UI_CACHE[composite_id].element::Rectangle
             
             # Only update if something has changed
             needsUpdate = false
@@ -613,8 +682,8 @@ module ImmediateUIModule
                 needsUpdate = true
             end
             
-            if rect.parent != parent
-                rect.parent = parent
+            if _parent_changed(rect.parent, parent)
+                rect.parent = _as_parent_field(parent)
                 needsUpdate = true
             end
 
@@ -649,22 +718,22 @@ module ImmediateUIModule
             end
 
             # Ensure the component is in the scene's uiElements
-            if !(rect in MAIN.scene.uiElements)
-                push!(MAIN.scene.uiElements, rect)
+            if !(rect in JulGame.main_loop().scene.uiElements)
+                push!(JulGame.main_loop().scene.uiElements, rect)
             end
 
            # if doesn't have click events, add click events 
             if clickEvent !== nothing
-                rect.clickEvents = Function[]
+                rect.clickEvents = ClickCallback[]
                 UI.add_click_event(rect, clickEvent)
             end
             if hoverEnterEvent !== nothing
-                rect.hoverEnterEvents = Function[]
-                push!(rect.hoverEnterEvents, hoverEnterEvent)
+                rect.hoverEnterEvents = HoverCallback[]
+                UI.add_hover_enter_event(rect, hoverEnterEvent)
             end
             if hoverExitEvent !== nothing
-                rect.hoverExitEvents = Function[]
-                push!(rect.hoverExitEvents, hoverExitEvent)
+                rect.hoverExitEvents = HoverCallback[]
+                UI.add_hover_exit_event(rect, hoverExitEvent)
             end
             
             return rect
@@ -685,22 +754,22 @@ module ImmediateUIModule
                 borderColor=borderColor,
                 isActive=isActive,
                 persistentBetweenScenes=persistentBetweenScenes,
-                clickEvents=clickEvent !== nothing ? Function[clickEvent] : Function[],
-                hoverEnterEvents=hoverEnterEvent !== nothing ? Function[hoverEnterEvent] : Function[],
-                hoverExitEvents=hoverExitEvent !== nothing ? Function[hoverExitEvent] : Function[],
-                parent=parent,
+                clickEvents=clickEvent !== nothing ? ClickCallback[clickEvent isa ClickCallback ? clickEvent : ClickCallback(clickEvent)] : ClickCallback[],
+                hoverEnterEvents=hoverEnterEvent !== nothing ? HoverCallback[hoverEnterEvent isa HoverCallback ? hoverEnterEvent : HoverCallback(hoverEnterEvent)] : HoverCallback[],
+                hoverExitEvents=hoverExitEvent !== nothing ? HoverCallback[hoverExitEvent isa HoverCallback ? hoverExitEvent : HoverCallback(hoverExitEvent)] : HoverCallback[],
                 size=size,
                 forceClickCheck=forceClickCheck
             )
+            rect.parent = _as_parent_field(parent)
             
             rect.isActive = isActive
             rect.persistentBetweenScenes = false
             
             # Store in cache
-            IMMEDIATE_UI_CACHE[composite_id] = (element = rect, lifetime = lifetime)
+            IMMEDIATE_UI_CACHE[composite_id] = ImmediateEntry(rect, lifetime)
             
             # Add to scene's uiElements
-            push!(MAIN.scene.uiElements, rect)
+            push!(JulGame.main_loop().scene.uiElements, rect)
 
             if rect.anchor.current_state != :none
                 UI.align_to_anchor(rect)
@@ -710,7 +779,57 @@ module ImmediateUIModule
         end
     end
 
-    function immediate_image(id::String, path::String;
+    Base.@constprop :aggressive @inline function immediate_image(id::String, path::String;
+        name::String = "Image",
+        anchor::Symbol = :none,
+        anchorOffset::Math.Vector2 = Math.Vector2(0, 0),
+        crop = C_NULL,
+        layer::Int = 0,
+        position::Math.Vector2 = Math.Vector2(0, 0),
+        isActive::Bool = true,
+        persistentBetweenScenes::Bool = false,
+        color::NTuple{4, Int} = (255, 255, 255, 255),
+        size::Math.Vector2 = Math.Vector2(0, 0),
+        parent = nothing,
+        rotation::Float64 = 0.0,
+        clickEvents = ClickCallback[],
+        hoverEnterEvents = HoverCallback[],
+        hoverExitEvents = HoverCallback[],
+        lifetime::Int = DEFAULT_LIFETIME,
+        forceClickCheck::Bool = false,
+    )
+        return _immediate_image_parent(id, path, parent, crop, name, anchor, anchorOffset, layer, position, isActive, persistentBetweenScenes, color, size, rotation, clickEvents, hoverEnterEvents, hoverExitEvents, lifetime, forceClickCheck)
+    end
+
+    Base.@constprop :aggressive @inline function _immediate_image_parent(id, path, parent, crop, name, anchor, anchorOffset, layer, position, isActive, persistent, color, size, rotation, clickEvents, hoverEnter, hoverExit, lifetime, forceClick)
+        if parent isa JulGame.Component.SpriteModule.InternalSprite
+            return _immediate_image_crop(id, path, parent, crop, name, anchor, anchorOffset, layer, position, isActive, persistent, color, size, rotation, clickEvents, hoverEnter, hoverExit, lifetime, forceClick)
+        elseif parent isa JulGame.EntityModule.Entity
+            return _immediate_image_crop(id, path, parent, crop, name, anchor, anchorOffset, layer, position, isActive, persistent, color, size, rotation, clickEvents, hoverEnter, hoverExit, lifetime, forceClick)
+        elseif parent isa UIImage
+            return _immediate_image_crop(id, path, parent, crop, name, anchor, anchorOffset, layer, position, isActive, persistent, color, size, rotation, clickEvents, hoverEnter, hoverExit, lifetime, forceClick)
+        elseif parent isa TextBox
+            return _immediate_image_crop(id, path, parent, crop, name, anchor, anchorOffset, layer, position, isActive, persistent, color, size, rotation, clickEvents, hoverEnter, hoverExit, lifetime, forceClick)
+        elseif parent isa Rectangle
+            return _immediate_image_crop(id, path, parent, crop, name, anchor, anchorOffset, layer, position, isActive, persistent, color, size, rotation, clickEvents, hoverEnter, hoverExit, lifetime, forceClick)
+        elseif parent isa ScreenButton
+            return _immediate_image_crop(id, path, parent, crop, name, anchor, anchorOffset, layer, position, isActive, persistent, color, size, rotation, clickEvents, hoverEnter, hoverExit, lifetime, forceClick)
+        elseif parent isa Canvas
+            return _immediate_image_crop(id, path, parent, crop, name, anchor, anchorOffset, layer, position, isActive, persistent, color, size, rotation, clickEvents, hoverEnter, hoverExit, lifetime, forceClick)
+        else
+            return _immediate_image_crop(id, path, nothing, crop, name, anchor, anchorOffset, layer, position, isActive, persistent, color, size, rotation, clickEvents, hoverEnter, hoverExit, lifetime, forceClick)
+        end
+    end
+
+    Base.@constprop :aggressive @inline function _immediate_image_crop(id, path, parent, crop::Math.Vector4, name, anchor, anchorOffset, layer, position, isActive, persistent, color, size, rotation, clickEvents, hoverEnter, hoverExit, lifetime, forceClick)
+        return _immediate_image(id, path; name=name, anchor=anchor, anchorOffset=anchorOffset, crop=crop, layer=layer, position=position, isActive=isActive, persistentBetweenScenes=persistent, color=color, size=size, parent=parent, rotation=rotation, clickEvents=clickEvents, hoverEnterEvents=hoverEnter, hoverExitEvents=hoverExit, lifetime=lifetime, forceClickCheck=forceClick)
+    end
+
+    Base.@constprop :aggressive @inline function _immediate_image_crop(id, path, parent, crop, name, anchor, anchorOffset, layer, position, isActive, persistent, color, size, rotation, clickEvents, hoverEnter, hoverExit, lifetime, forceClick)
+        return _immediate_image(id, path; name=name, anchor=anchor, anchorOffset=anchorOffset, crop=C_NULL, layer=layer, position=position, isActive=isActive, persistentBetweenScenes=persistent, color=color, size=size, parent=parent, rotation=rotation, clickEvents=clickEvents, hoverEnterEvents=hoverEnter, hoverExitEvents=hoverExit, lifetime=lifetime, forceClickCheck=forceClick)
+    end
+
+    function _immediate_image(id::String, path::String;
                             name::String="Image",
                             anchor::Symbol=:none,
                             anchorOffset::Math.Vector2=Math.Vector2(0,0),
@@ -723,20 +842,20 @@ module ImmediateUIModule
                             size::Math.Vector2=Math.Vector2(0,0),
                             parent::Union{UI.UIElement, Nothing, JulGame.IEntity, JulGame.ISprite}=nothing,
                             rotation::Float64=0.0,
-                            clickEvents::Vector{Function}=Function[],
-                            hoverEnterEvents::Vector{Function}=Function[],
-                            hoverExitEvents::Vector{Function}=Function[],
+                            clickEvents=ClickCallback[],
+                            hoverEnterEvents=HoverCallback[],
+                            hoverExitEvents=HoverCallback[],
                             lifetime::Int=DEFAULT_LIFETIME,
                             forceClickCheck::Bool=false)
         # Generate a composite ID that includes the component type
         composite_id = "image_$(id)"
         
         # Update timestamp
-        IMMEDIATE_UI_TIMESTAMPS[composite_id] = SDL2.SDL_GetTicks()
+        IMMEDIATE_UI_TIMESTAMPS[composite_id] = _ui_ticks()
         IMMEDIATE_UI_FRAME_COUNT[composite_id] = JulGame.FrameCount
 
         if haskey(IMMEDIATE_UI_CACHE, composite_id)
-            image = IMMEDIATE_UI_CACHE[composite_id].element
+            image = IMMEDIATE_UI_CACHE[composite_id].element::UIImage
 
             needsUpdate = false
 
@@ -790,8 +909,8 @@ module ImmediateUIModule
                 needsUpdate = true
             end
 
-            if image.parent != parent
-                image.parent = parent
+            if _parent_changed(image.parent, parent)
+                image.parent = _as_parent_field(parent)
                 needsUpdate = true
             end
 
@@ -800,7 +919,9 @@ module ImmediateUIModule
                 needsUpdate = true
             end
 
-            if image.crop != crop
+            crop_now = image.crop
+            crop_differs = !(crop isa Math.Vector4 && crop_now isa Math.Vector4 && crop_now == crop)
+            if crop_differs
                 image.crop = crop
                 needsUpdate = true
             end
@@ -821,23 +942,23 @@ module ImmediateUIModule
             end
 
             # Ensure the component is in the scene's uiElements
-            if !(image in MAIN.scene.uiElements)
-                push!(MAIN.scene.uiElements, image)
+            if !(image in JulGame.main_loop().scene.uiElements)
+                push!(JulGame.main_loop().scene.uiElements, image)
             end
 
             # Replace events if provided
             if !isempty(clickEvents)
-                image.clickEvents = Function[]
+                image.clickEvents = ClickCallback[]
                 for ev in clickEvents
                     UI.add_click_event(image, ev)
                 end
             end
             if !isempty(hoverEnterEvents)
-                image.hoverEnterEvents = Function[]
+                image.hoverEnterEvents = HoverCallback[]
                 append!(image.hoverEnterEvents, hoverEnterEvents)
             end
             if !isempty(hoverExitEvents)
-                image.hoverExitEvents = Function[]
+                image.hoverExitEvents = HoverCallback[]
                 append!(image.hoverExitEvents, hoverExitEvents)
             end
 
@@ -856,19 +977,19 @@ module ImmediateUIModule
                 persistentBetweenScenes=persistentBetweenScenes,
                 color=color,
                 size=size,
-                parent=parent,
                 rotation=rotation,
                 forceClickCheck=forceClickCheck,
                 clickEvents=clickEvents,
                 hoverEnterEvents=hoverEnterEvents,
                 hoverExitEvents=hoverExitEvents
             )
+            image.parent = _as_parent_field(parent)
 
             # Store in cache
-            IMMEDIATE_UI_CACHE[composite_id] = (element = image, lifetime = lifetime)
+            IMMEDIATE_UI_CACHE[composite_id] = ImmediateEntry(image, lifetime)
 
             # Add to scene's uiElements
-            push!(MAIN.scene.uiElements, image)
+            push!(JulGame.main_loop().scene.uiElements, image)
 
             if image.anchor.current_state != :none
                 UI.align_to_anchor(image)
@@ -878,8 +999,8 @@ module ImmediateUIModule
         end
     end
 
-    @inline function _immediate_wants_render(el)::Bool
-        !hasproperty(el, :isActive) || getproperty(el, :isActive)
+    @inline function _immediate_wants_render(el::JulGame.IUIElement)::Bool
+        return el.isActive
     end
 
     """
@@ -911,7 +1032,7 @@ module ImmediateUIModule
     - `debug::Bool`: Whether to draw debug visualizations
     """
     function manage_all_immediate_components()
-        current_time = SDL2.SDL_GetTicks()
+        current_time = _ui_ticks()
         expired_ids = String[]
 
         # Sort component IDs by layer before rendering
@@ -939,7 +1060,7 @@ module ImmediateUIModule
                 else 
                     @debug "component $(composite_id) is still active"
                 end
-            elseif component.lifetime >= 0 && (!haskey(IMMEDIATE_UI_TIMESTAMPS, composite_id) || current_time - IMMEDIATE_UI_TIMESTAMPS[composite_id] > component.lifetime)
+            elseif component.lifetime >= 0 && (!haskey(IMMEDIATE_UI_TIMESTAMPS, composite_id) || Int(current_time) - Int(IMMEDIATE_UI_TIMESTAMPS[composite_id]) > component.lifetime)
                 @debug "component $(composite_id) expired from lifetime $(component.lifetime)"
                 push!(expired_ids, composite_id)
                 continue
@@ -954,7 +1075,7 @@ module ImmediateUIModule
         sorted_ids = sort(collect(keys(component_layers)), by = id -> component_layers[id])
 
         # Second pass: render components in layer order
-        itemsToRender = []
+        itemsToRender = JulGame.IUIElement[]
         for id in sorted_ids
             component = IMMEDIATE_UI_CACHE[id].element
             push!(itemsToRender, component)
@@ -979,8 +1100,8 @@ module ImmediateUIModule
             component = IMMEDIATE_UI_CACHE[id].element
             
             # Remove from scene's uiElements if present
-            if component in MAIN.scene.uiElements
-                filter!(x -> x !== component, MAIN.scene.uiElements)
+            if component in JulGame.main_loop().scene.uiElements
+                filter!(x -> x !== component, JulGame.main_loop().scene.uiElements)
             end
             
             # Clean up component resources using appropriate destroy method
@@ -1073,7 +1194,7 @@ module ImmediateUIModule
                 
                 # Update timestamp to start the countdown from now
                 if lifetime >= 0
-                    IMMEDIATE_UI_TIMESTAMPS[composite_id] = SDL2.SDL_GetTicks()
+                    IMMEDIATE_UI_TIMESTAMPS[composite_id] = _ui_ticks()
                 end
                 
                 return true

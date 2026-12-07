@@ -11,7 +11,7 @@ module TextBoxModule
     export apply_effects!
     export update_effects
     export request_effects_refresh!
-    DEFAULT_FONT = "Default"
+    DEFAULT_FONT::String = "Default"
     
     # Helper to map JulGame.SCALE_QUALITY ("0","1","2") to SDL scale mode
     function get_scale_mode_from_quality()
@@ -36,6 +36,7 @@ module TextBoxModule
         end
     end
     mutable struct TextBox <: UI.UIElement
+        base::UI.UIElementInstance
         font::Union{Ptr{SDL2.TTF_Font}, Ptr{Nothing}}
         fontPath::String
         fontSize::Int
@@ -52,29 +53,14 @@ module TextBoxModule
         needsEffectUpdate::Bool
         effectCacheKey::String  # Content hash for caching
 
-        function TextBox(text::String; 
-            id::String=JulGame.generate_uuid(), 
-            name::String = "TextBox", 
-            anchor::Symbol = :none,
-            anchorOffset::Math.Vector2 = Math.Vector2(0,0), 
-            isWorldEntity::Bool=false, 
-            layer::Int=0,
-            position::Math.Vector2 = Math.Vector2(0,0), 
-            clickEvents::Vector{Function} = Function[],
-            hoverEnterEvents::Vector{Function} = Function[],
-            hoverExitEvents::Vector{Function} = Function[],
-            isActive::Bool=true,
-            persistentBetweenScenes::Bool=false,
-            color::NTuple{4, Int}=(255, 255, 255, 255), 
-            fontPath::String = "FiraCode-Regular.ttf", 
-            fontSize::Int = 16, 
-            maxLineWidth::Int=0, 
-            wrapWords::Bool=true,
-            isDynamic::Bool=false,
-            parent::Union{UI.UIElement, Nothing, JulGame.IEntity, JulGame.ISprite}=nothing
-        )
+        function TextBox(text::String, id::String, name::String, anchor::Symbol,
+            anchorOffset::Math.Vector2, isWorldEntity::Bool, layer::Int, position::Math.Vector2,
+            clickEvents, hoverEnterEvents, hoverExitEvents, isActive::Bool, persistentBetweenScenes::Bool,
+            color::NTuple{4, Int}, fontPath::String, fontSize::Int, maxLineWidth::Int, wrapWords::Bool,
+            isDynamic::Bool, parent::P) where {P}
 
             this = new()
+            setfield!(this, :base, UI.UIElementInstance())
             
             this.isConstructed = false
             this.anchor = deepcopy(UI.anchor_types)
@@ -121,6 +107,51 @@ module TextBoxModule
             this.isConstructed = true
 
             return this
+        end
+    end
+
+    # See ScreenButton: a keyword `parent` union cannot be trimmed, so the wrapper inlines to one concrete parent.
+    Base.@constprop :aggressive @inline function TextBox(text::String;
+        id::String = JulGame.generate_uuid(),
+        name::String = "TextBox",
+        anchor::Symbol = :none,
+        anchorOffset::Math.Vector2 = Math.Vector2(0, 0),
+        isWorldEntity::Bool = false,
+        layer::Int = 0,
+        position::Math.Vector2 = Math.Vector2(0, 0),
+        clickEvents = ClickCallback[],
+        hoverEnterEvents = HoverCallback[],
+        hoverExitEvents = HoverCallback[],
+        isActive::Bool = true,
+        persistentBetweenScenes::Bool = false,
+        color::NTuple{4, Int} = (255, 255, 255, 255),
+        fontPath::String = "FiraCode-Regular.ttf",
+        fontSize::Int = 16,
+        maxLineWidth::Int = 0,
+        wrapWords::Bool = true,
+        isDynamic::Bool = false,
+        parent = nothing,
+    )
+        return _text_box_parent(text, parent, id, name, anchor, anchorOffset, isWorldEntity, layer, position, clickEvents, hoverEnterEvents, hoverExitEvents, isActive, persistentBetweenScenes, color, fontPath, fontSize, maxLineWidth, wrapWords, isDynamic)
+    end
+
+    Base.@constprop :aggressive @inline function _text_box_parent(text, parent, id, name, anchor, anchorOffset, isWorldEntity, layer, position, clickEvents, hoverEnterEvents, hoverExitEvents, isActive, persistent, color, fontPath, fontSize, maxLineWidth, wrapWords, isDynamic)
+        if parent isa JulGame.Component.SpriteModule.InternalSprite
+            return TextBox(text, id, name, anchor, anchorOffset, isWorldEntity, layer, position, clickEvents, hoverEnterEvents, hoverExitEvents, isActive, persistent, color, fontPath, fontSize, maxLineWidth, wrapWords, isDynamic, parent)
+        elseif parent isa JulGame.EntityModule.Entity
+            return TextBox(text, id, name, anchor, anchorOffset, isWorldEntity, layer, position, clickEvents, hoverEnterEvents, hoverExitEvents, isActive, persistent, color, fontPath, fontSize, maxLineWidth, wrapWords, isDynamic, parent)
+        elseif parent isa JulGame.UI.UIImageModule.UIImage
+            return TextBox(text, id, name, anchor, anchorOffset, isWorldEntity, layer, position, clickEvents, hoverEnterEvents, hoverExitEvents, isActive, persistent, color, fontPath, fontSize, maxLineWidth, wrapWords, isDynamic, parent)
+        elseif parent isa TextBox
+            return TextBox(text, id, name, anchor, anchorOffset, isWorldEntity, layer, position, clickEvents, hoverEnterEvents, hoverExitEvents, isActive, persistent, color, fontPath, fontSize, maxLineWidth, wrapWords, isDynamic, parent)
+        elseif parent isa JulGame.UI.RectangleModule.Rectangle
+            return TextBox(text, id, name, anchor, anchorOffset, isWorldEntity, layer, position, clickEvents, hoverEnterEvents, hoverExitEvents, isActive, persistent, color, fontPath, fontSize, maxLineWidth, wrapWords, isDynamic, parent)
+        elseif parent isa JulGame.UI.ScreenButtonModule.ScreenButton
+            return TextBox(text, id, name, anchor, anchorOffset, isWorldEntity, layer, position, clickEvents, hoverEnterEvents, hoverExitEvents, isActive, persistent, color, fontPath, fontSize, maxLineWidth, wrapWords, isDynamic, parent)
+        elseif parent isa JulGame.UI.CanvasModule.Canvas
+            return TextBox(text, id, name, anchor, anchorOffset, isWorldEntity, layer, position, clickEvents, hoverEnterEvents, hoverExitEvents, isActive, persistent, color, fontPath, fontSize, maxLineWidth, wrapWords, isDynamic, parent)
+        else
+            return TextBox(text, id, name, anchor, anchorOffset, isWorldEntity, layer, position, clickEvents, hoverEnterEvents, hoverExitEvents, isActive, persistent, color, fontPath, fontSize, maxLineWidth, wrapWords, isDynamic, nothing)
         end
     end
 
@@ -180,7 +211,7 @@ module TextBoxModule
             SDL2.SDL_SetRenderDrawColor(JulGame.Renderer::Ptr{SDL2.SDL_Renderer}, rgba.r[], rgba.g[], rgba.b[], rgba.a[]);
         end
 
-        camera = MAIN.scene.camera
+        camera = JulGame.main_loop().scene.camera
         
         SDL2.SDL_SetTextureScaleMode(texture_to_render, get_scale_mode_from_quality())
         # Handle world coordinates for world entities, similar to Sprite component
@@ -284,9 +315,6 @@ module TextBoxModule
         end
     end
 
-    function UI.add_click_event(this::TextBox, event)
-        push!(this.clickEvents, event)
-    end
 
     function load_font_sdl(fontPath::String, fontSize::Int)
         if haskey(JulGame.FONT_CACHE, get_comma_separated_path(fontPath)) || fontPath == "Default" || fontPath == ""
@@ -496,7 +524,7 @@ module TextBoxModule
     function get_true_font_size(baseFontSize::Int)::Int
         # Get current window size and base resolution
         windowSize = JulGame.get_window_size()
-        baseResolution = JulGame.MAIN.windowManager.baseResolution
+        baseResolution = JulGame.main_loop().windowManager.baseResolution
         
         # Calculate scaling factors
         scaleX = windowSize.x / baseResolution.x
@@ -517,33 +545,10 @@ module TextBoxModule
         
         free_text_resources(this)
 
-        MAIN.scene.uiElements = filter(x -> x !== this, MAIN.scene.uiElements)
+        JulGame.main_loop().scene.uiElements = filter(x -> x !== this, JulGame.main_loop().scene.uiElements)
     end
     
     # Generate a stable string for effects to use in cache keys
-    function serialize_effects(effects::Vector{Any})::String
-        if isempty(effects)
-            return "[]"
-        end
-        parts = String[]
-        for eff in effects
-            T = typeof(eff)
-            fnames = fieldnames(T)
-            vals = String[]
-            for f in fnames
-                # Avoid dumping huge pointers; just tag Ptr fields
-                v = getfield(eff, f)
-                if v isa Ptr
-                    push!(vals, string(f, "=Ptr"))
-                else
-                    push!(vals, string(f, "=", v))
-                end
-            end
-            push!(parts, string(nameof(T), "(", join(vals, ","), ")"))
-        end
-        return "[" * join(parts, ";") * "]"
-    end
-
     function generate_effect_cache_key_from_parts(
         text::AbstractString,
         color::NTuple{4, Int},
@@ -552,13 +557,10 @@ module TextBoxModule
         effects::Vector{Any},
         size,
     )::String
+        # `string` with more than 10 arguments is not inferable, so it is built in two parts.
         content = string(
-            text, "|",
-            color, "|",
-            fontPath, "|",
-            fontSize, "|",
-            serialize_effects(effects), "|",
-            size,
+            string(text, "|", color, "|", fontPath, "|", fontSize, "|"),
+            string(serialize_effects(effects), "|", size.x, "x", size.y),
         )
         return string(hash(content))
     end
@@ -780,8 +782,7 @@ module TextBoxModule
                 SDL2.SDL_FreeSurface(baseSurface)
             end
         catch e
-            @error("Failed to apply effects", name=this.name, err=e)
-            Base.show_backtrace(stderr, catch_backtrace())
+            JulGame.log_exception("Failed to apply effects to $(this.name)", e)
             # Clean up on error
             if baseSurface != C_NULL
                 SDL2.SDL_FreeSurface(baseSurface)
@@ -802,10 +803,18 @@ module TextBoxModule
                 end
             end
         catch e
-            error(e)
-            Base.show_backtrace(stderr, catch_backtrace())
+            JulGame.log_exception("Error in TextBox", e)
         end
     end =#
+
+    function UI.on_property_set(this::TextBox, property::Symbol)
+        if property === :text || property === :isActive || property === :textColor || property === :maxLineWidth || property === :wrapWords || property === :fontSize || property === :color
+            if this.isConstructed
+                @debug("rerendering text for $(this.name) because of $(property)")
+                UI.rerender_text(this) # this line MUST stay inside the if for specific fields as we can't call this on fields that are used in this function
+            end
+        end
+    end
 
     # Add methods to set and get the maximum line width
     function set_max_line_width(this::TextBox, maxWidth::Int)
@@ -868,7 +877,7 @@ module TextBoxModule
         parent=this.parent
     )
         UI.initialize(newTextBox)
-        push!(MAIN.scene.uiElements, newTextBox)
+        push!(JulGame.main_loop().scene.uiElements, newTextBox)
         return newTextBox
     end
 
@@ -890,7 +899,11 @@ module TextBoxModule
     const TEXT_EFFECT_PREWARM_PENDING = Threads.Atomic{Int}(0)
 
     function _prewarm_job_signature(job::TextEffectPrewarmJob)::String
-        return string(job.text, "|", job.color, "|", job.fontPath, "|", job.fontSize, "|", serialize_effects(job.effects), "|", job.maxLineWidth, "|", job.wrapWords)
+        # Split because `string` with more than 10 arguments is not inferable.
+        return string(
+            string(job.text, "|", job.color, "|", job.fontPath, "|", job.fontSize, "|"),
+            string(serialize_effects(job.effects), "|", job.maxLineWidth, "|", job.wrapWords),
+        )
     end
 
     function _open_font_for_prewarm(fontPath::String, fontSize::Int)

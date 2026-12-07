@@ -1,30 +1,8 @@
-function serialize_effects(effects::Vector{Any})::String
-    if isempty(effects)
-        return "[]"
-    end
-    parts = String[]
-    for eff in effects
-        T = typeof(eff)
-        fnames = fieldnames(T)
-        vals = String[]
-        for f in fnames
-            v = getfield(eff, f)
-            if v isa Ptr
-                push!(vals, string(f, "=Ptr"))
-            else
-                push!(vals, string(f, "=", v))
-            end
-        end
-        push!(parts, string(nameof(T), "(", join(vals, ","), ")"))
-    end
-    return "[" * join(parts, ";") * "]"
-end
-
 function generate_effect_cache_key(imagePath::String, size::Math.Vector2, effects::Vector{Any})::String
     content = string(
         imagePath, "|",
         size.x, "x", size.y, "|",
-        serialize_effects(effects)
+        JG.EffectsModule.serialize_effects(effects)
     )
     return string(hash(content))
 end
@@ -100,7 +78,7 @@ function update_effects(this::InternalSprite)
                 this.effectSize = Math.Vector2(w[], h[])
                 
                 # Cache the result for other sprites with same visuals
-                SPRITE_EFFECT_CACHE[this.effectCacheKey] = (this.effectTexture, this.effectSize)
+                SPRITE_EFFECT_CACHE[this.effectCacheKey] = (Ptr{SDL2.SDL_Texture}(this.effectTexture), this.effectSize)
                 @debug "Cached sprite effect texture" path=this.imagePath key=this.effectCacheKey
             end
             this.needsEffectUpdate = false
@@ -167,9 +145,16 @@ destroyed. The sprite then gets its own private texture on the next update.
 """
 function release_sprite_texture_for_mutation!(sprite::InternalSprite)
     tex = sprite.texture
-    tex == C_NULL && return
-    if !(tex in values(TEXTURE_CACHE))
+    null_tex = Ptr{SDL2.LibSDL2.SDL_Texture}(C_NULL)
+    cached = false
+    if tex isa Ptr{SDL2.LibSDL2.SDL_Texture}
+        for stored in values(TEXTURE_CACHE)
+            stored === tex && (cached = true)
+        end
+    end
+    if tex isa Ptr{SDL2.LibSDL2.SDL_Texture} && tex !== null_tex && !cached
         SDL2.SDL_DestroyTexture(tex)
     end
-    sprite.texture = C_NULL
+    # Both pointer types have to appear here. A bare `C_NULL` store calls convert.
+    sprite.texture = tex isa Ptr{SDL2.LibSDL2.SDL_Texture} ? Ptr{Nothing}(C_NULL) : null_tex
 end

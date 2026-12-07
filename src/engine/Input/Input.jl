@@ -13,33 +13,33 @@ module InputModule
         buttonsHeldDown::Vector{String}
         buttonsReleased::Vector{String}
         debug::Bool
-        defaultCursor
+        defaultCursor::Ptr{Nothing}
         didMouseEventOccur::Bool
         didMouseMotionOccur::Bool
         editorCallback::Union{Function, Nothing}
         main
-        mouseButtonsPressedDown
-        mouseButtonsHeldDown
-        mouseButtonsReleased
-        mousePosition
+        mouseButtonsPressedDown::Vector{UInt8}
+        mouseButtonsHeldDown::Vector{UInt8}
+        mouseButtonsReleased::Vector{UInt8}
+        mousePosition::Math.Vector2
         mousePositionEditorGameWindowOffset::Vector2
         mousePositionWorld::Math.Vector2f
-        joystick
+        joystick::Ptr{Nothing}
         scanCodeStrings::Vector{String}
-        scanCodes
+        scanCodes::Vector{Tuple{Int32, String}}
         quit::Bool
 
-        elementsBeingClickedDownOn
+        elementsBeingClickedDownOn::Vector{HitTestElement}
         uiHitTestBuffer::HitTestBuffer
 
         #Gamepad
-        jaxis
-        xDir
-        yDir
-        numAxes
-        numButtons
-        numHats
-        button
+        jaxis::Ptr{Nothing}
+        xDir::Int
+        yDir::Int
+        numAxes::Int
+        numButtons::Int
+        numHats::Int
+        button::Int
         prevGamepadButton::Bool
         prevXDir::Int
         prevYDir::Int
@@ -57,23 +57,23 @@ module InputModule
         function Input()
             this = new()
 
-            this.buttonsPressedDown = []
-            this.buttonsHeldDown = []
-            this.buttonsReleased = []
+            this.buttonsPressedDown = String[]
+            this.buttonsHeldDown = String[]
+            this.buttonsReleased = String[]
             this.debug = false
             this.didMouseEventOccur = false
             this.didMouseMotionOccur = false
             this.editorCallback = nothing
-            this.mouseButtonsPressedDown = []
-            this.mouseButtonsHeldDown = []
-            this.mouseButtonsReleased = []
-            this.elementsBeingClickedDownOn = []
+            this.mouseButtonsPressedDown = UInt8[]
+            this.mouseButtonsHeldDown = UInt8[]
+            this.mouseButtonsReleased = UInt8[]
+            this.elementsBeingClickedDownOn = HitTestElement[]
             this.uiHitTestBuffer = HitTestBuffer()
             this.mousePosition = Math.Vector2(0,0)
             this.mousePositionEditorGameWindowOffset = Math.Vector2(0,0)
             this.mousePositionWorld = Math.Vector2f(0,0)
             this.quit = false
-            this.scanCodes = []
+            this.scanCodes = Tuple{Int32, String}[]
             this.scanCodeStrings = String[]
             for m in instances(SDL2.SDL_Scancode)
                 codeString = "$(m)"
@@ -81,7 +81,7 @@ module InputModule
                     continue
                 end
                 # Keep scanCodes as plain numeric ids + string names (TS doesn't have a native SDL enum type).
-                push!(this.scanCodes, [Int32(m), SubString(codeString, 14, length(codeString))])
+                push!(this.scanCodes, (Int32(m), String(SubString(codeString, 14, length(codeString)))))
             end
 
             SDL2.SDL_Init(UInt64(SDL2.SDL_INIT_JOYSTICK))
@@ -134,70 +134,81 @@ module InputModule
     include("test_helpers.jl")
     include("ui.jl")
 
-    function _refresh_logical_mouse!(this::Input, evt::SDL2.SDL_Event)
-        x = Int32[1]
-        y = Int32[1]
-        SDL2.SDL_GetMouseState(pointer(x), pointer(y))
+    function _refresh_logical_mouse!(this::Input, evt::SDL2.SDL_Event, use_event::Bool = true)
+        x_ref = Ref{Cint}(0)
+        y_ref = Ref{Cint}(0)
+        SDL2.SDL_GetMouseState(x_ref, y_ref)
+        raw_x = x_ref[]
+        raw_y = y_ref[]
 
         window_focused = false
-        if evt.type == SDL2.SDL_MOUSEBUTTONDOWN || evt.type == SDL2.SDL_MOUSEBUTTONUP
-            @debug "Mouse down: $(evt.type == SDL2.SDL_MOUSEBUTTONDOWN)"
-            @debug "mouse state: $(x[1]), $(y[1])"
-            window_focused = (JulGame.MAIN !== nothing && JulGame.MAIN.windowManager !== nothing && JulGame.MAIN.windowManager.isWindowFocused)
-            @debug "window focused: $window_focused"
-            if !window_focused
-                @debug "using event coordinates"
-                x[1] = Int32(evt.button.x)
-                y[1] = Int32(evt.button.y)
-                @debug "event coordinates: $(x[1]), $(y[1])"
+        event_is_logical = false
+        # GetMouseState can stay stuck under a trimmed build, so a motion or button
+        # event's own coordinates are the cursor. A click sampled from GetMouseState
+        # lands away from the cursor and feels like a dropped input.
+        if use_event
+            if evt.type == SDL2.SDL_MOUSEMOTION
+                raw_x = Int32(evt.motion.x)
+                raw_y = Int32(evt.motion.y)
+                event_is_logical = !JulGame.IS_EDITOR && evt.motion.windowID != 0
+            elseif evt.type == SDL2.SDL_MOUSEBUTTONDOWN || evt.type == SDL2.SDL_MOUSEBUTTONUP
+                raw_x = Int32(evt.button.x)
+                raw_y = Int32(evt.button.y)
+                event_is_logical = !JulGame.IS_EDITOR && evt.button.windowID != 0
             end
         end
 
-        this.mousePosition = Math.Vector2(x[1], y[1])
+        this.mousePosition = Math.Vector2(raw_x, raw_y)
         @debug "new mouse pos: $(this.mousePosition)"
 
-        scale_x = 0
-        scale_y = 0
-        scaled_x = 0
-        scaled_y = 0
+        scale_x = 0.0
+        scale_y = 0.0
+        scaled_x = 0.0
+        scaled_y = 0.0
         if !JulGame.IS_EDITOR
             window_width = Ref{Cint}(0)
             window_height = Ref{Cint}(0)
-            SDL2.SDL_GetWindowSize(JulGame.MAIN.windowManager.window, window_width, window_height)
+            SDL2.SDL_GetWindowSize(JulGame.main_loop().windowManager.window, window_width, window_height)
             logical_size = JulGame.WindowManagerModule.get_logical_size()
-            safe_window_width = max(window_width[], 1)
-            safe_window_height = max(window_height[], 1)
-            safe_logical_width = max(logical_size.x, 1)
-            safe_logical_height = max(logical_size.y, 1)
-            scale_x = safe_window_width / safe_logical_width
-            scale_y = safe_window_height / safe_logical_height
-            scale = min(scale_x, scale_y)
-            content_width = safe_logical_width * scale
-            content_height = safe_logical_height * scale
-            bar_x = (safe_window_width - content_width) / 2
-            bar_y = (safe_window_height - content_height) / 2
-            @debug("letterbox scale: $scale, bar_x: $bar_x, bar_y: $bar_y")
-            @debug("window_width: $window_width[], window_height: $window_height[]")
-            @debug("logical_width: $(logical_size.x), logical_height: $(logical_size.y)")
-            scaled_x = (x[1] - bar_x) / scale
-            scaled_y = (y[1] - bar_y) / scale
-            if scaled_x == Inf || scaled_y == Inf
-                @error("Mouse position is infinite")
-                scaled_x = 0
-                scaled_y = 0
+            if event_is_logical && logical_size.x > 0 && logical_size.y > 0
+                # SDL_RenderSetLogicalSize already transforms real window mouse events into logical coords
+                scaled_x = Float64(raw_x)
+                scaled_y = Float64(raw_y)
+            else
+                safe_window_width = max(window_width[], 1)
+                safe_window_height = max(window_height[], 1)
+                safe_logical_width = max(logical_size.x, 1)
+                safe_logical_height = max(logical_size.y, 1)
+                scale_x = safe_window_width / safe_logical_width
+                scale_y = safe_window_height / safe_logical_height
+                scale = min(scale_x, scale_y)
+                content_width = safe_logical_width * scale
+                content_height = safe_logical_height * scale
+                bar_x = (safe_window_width - content_width) / 2
+                bar_y = (safe_window_height - content_height) / 2
+                @debug("letterbox scale: $scale, bar_x: $bar_x, bar_y: $bar_y")
+                @debug("window_width: $window_width[], window_height: $window_height[]")
+                @debug("logical_width: $(logical_size.x), logical_height: $(logical_size.y)")
+                scaled_x = (raw_x - bar_x) / scale
+                scaled_y = (raw_y - bar_y) / scale
+                if scaled_x == Inf || scaled_y == Inf
+                    @error("Mouse position is infinite")
+                    scaled_x = 0.0
+                    scaled_y = 0.0
+                end
             end
-            window_focused = (JulGame.MAIN !== nothing && JulGame.MAIN.windowManager !== nothing && JulGame.MAIN.windowManager.isWindowFocused)
+            window_focused = (JulGame.MAIN !== nothing && JulGame.main_loop().windowManager !== nothing && JulGame.main_loop().windowManager.isWindowFocused)
             this.mousePosition = Math.Vector2(
                 clamp(floor(Int, scaled_x), 0, logical_size.x),
                 clamp(floor(Int, scaled_y), 0, logical_size.y)
             )
-            @debug "Scaled mouse position: window coords ($(x[1]), $(y[1])) -> logical coords ($(this.mousePosition.x), $(this.mousePosition.y)), window_focused: $window_focused"
+            @debug "Scaled mouse position: raw coords ($(raw_x), $(raw_y)) -> logical coords ($(this.mousePosition.x), $(this.mousePosition.y)), window_focused: $window_focused"
         else
-            raw_mouse_x = x[1] - JulGame.EditorGameViewPosition.x
-            raw_mouse_y = y[1] - JulGame.EditorGameViewPosition.y
+            raw_mouse_x = raw_x - JulGame.EditorGameViewPosition.x
+            raw_mouse_y = raw_y - JulGame.EditorGameViewPosition.y
             clamped_mouse_x = clamp(raw_mouse_x, 0, JulGame.EditorGameViewSize.x)
             clamped_mouse_y = clamp(raw_mouse_y, 0, JulGame.EditorGameViewSize.y)
-            camera_size = JulGame.MAIN.scene.camera.size
+            camera_size = JulGame.main_loop().scene.camera.size
             if JulGame.EditorGameViewSize.x > 0 && JulGame.EditorGameViewSize.y > 0
                 scale_x = camera_size.x / JulGame.EditorGameViewSize.x
                 scale_y = camera_size.y / JulGame.EditorGameViewSize.y
@@ -214,8 +225,24 @@ module InputModule
     # Reused hit-test buffers: rebuilding these per mouse event with
     # filter/reverse/sort/vcat was allocating several KB per event (mouse motion
     # happens every frame), creating GC pressure that shows up as frame dips.
-    const _hitTestCandidates = Any[]
-    const _inactiveCanvasChildren = Set{Any}()
+    const _hitTestCandidates = HitTestElement[]
+    const _uiCandidates = JulGame.IUIElement[]
+    const _entityCandidates = JulGame.IEntity[]
+    const _inactiveCanvasChildren = HitTestElement[]
+
+    # `===` membership: `in` would compare entities and UI elements with `==`, which cannot be resolved statically.
+    function is_element_in(elements::Vector{HitTestElement}, element::HitTestElement)::Bool
+        for candidate in elements
+            candidate === element && return true
+        end
+        return false
+    end
+
+    # Layer of the sprite that makes an entity hittable; entities without a sprite never reach the sort.
+    function _entity_layer(entity::JulGame.IEntity)::Int
+        sprite = entity.sprite
+        return sprite isa JulGame.Component.SpriteModule.InternalSprite ? sprite.layer : 0
+    end
 
     # Build the layer-descending hit-test candidate list into the reused
     # buffers, paring out elements that can never receive input (inactive,
@@ -225,39 +252,41 @@ module InputModule
     # reverse + stable-sort tie-break (later elements win within a layer).
     function _build_hit_test_candidates!()
         empty!(_inactiveCanvasChildren)
-        uiElements = MAIN.scene.uiElements
+        uiElements = JulGame.main_loop().scene.uiElements
         for ui in uiElements
-            if isa(ui, JulGame.ICanvas) && !ui.isActive
+            if ui isa JulGame.UI.CanvasModule.Canvas && !ui.isActive
                 for child in ui.children
                     push!(_inactiveCanvasChildren, child)
                 end
             end
         end
 
-        candidates = _hitTestCandidates
-        empty!(candidates)
+        empty!(_uiCandidates)
         for i in length(uiElements):-1:1
             ui = uiElements[i]
-            if ui.isActive && !(ui in _inactiveCanvasChildren)
-                push!(candidates, ui)
+            if ui.isActive && !ui.ignoreInputEvents && !is_element_in(_inactiveCanvasChildren, ui)
+                push!(_uiCandidates, ui)
             end
         end
-        nUI = length(candidates)
-        sort!(view(candidates, 1:nUI), by = uiElement -> uiElement.layer, rev = true)
+        sort!(_uiCandidates, by = uiElement -> uiElement.layer, rev = true)
 
-        entities = MAIN.scene.entities
+        empty!(_entityCandidates)
+        entities = JulGame.main_loop().scene.entities
         for i in length(entities):-1:1
             entity = entities[i]
             if entity.isActive && !entity.ignoreInputEvents &&
-               entity.sprite !== nothing && entity.sprite !== C_NULL &&
-               !(entity in _inactiveCanvasChildren)
-                push!(candidates, entity)
+               entity.sprite isa JulGame.Component.SpriteModule.InternalSprite &&
+               !is_element_in(_inactiveCanvasChildren, entity)
+                push!(_entityCandidates, entity)
             end
         end
-        if length(candidates) > nUI
-            sort!(view(candidates, nUI+1:length(candidates)), by = entity -> entity.sprite.layer, rev = true)
-        end
-        return candidates, nUI
+        sort!(_entityCandidates, by = _entity_layer, rev = true)
+
+        candidates = _hitTestCandidates
+        empty!(candidates)
+        append!(candidates, _uiCandidates)
+        append!(candidates, _entityCandidates)
+        return candidates, length(_uiCandidates)
     end
 
     function poll_input(this::Input)
@@ -268,6 +297,7 @@ module InputModule
         this.didMouseMotionOccur = false
         event_ref = Ref{SDL2.SDL_Event}()
 
+        mouse_from_event = false
         while true
             if length(this.pending_sdl_events) > 0
                 event_ref[] = popfirst!(this.pending_sdl_events)
@@ -281,6 +311,7 @@ module InputModule
             # @debug "polling input"
             # Only update mouse position for mouse-related events
             if evt.type == SDL2.SDL_MOUSEMOTION || evt.type == SDL2.SDL_MOUSEBUTTONDOWN || evt.type == SDL2.SDL_MOUSEBUTTONUP
+                mouse_from_event = true
                 _refresh_logical_mouse!(this, evt)
                 if evt.type == SDL2.SDL_MOUSEMOTION
                     coalesce_ref = Ref{SDL2.SDL_Event}()
@@ -304,12 +335,13 @@ module InputModule
             end
 
             if this.editorCallback !== nothing
-                this.editorCallback(evt)
+                JulGame.unless_trimmed(call_editor_callback, this, evt)
             end
 
             
-            _handle_dropped_files(this, evt)
-            _handle_clipboard_paste(this, evt)
+            # Both only feed the editor, so a trimmed game build leaves them out
+            JulGame.unless_trimmed(_handle_dropped_files, this, evt)
+            JulGame.unless_trimmed(_handle_clipboard_paste, this, evt)
 
             if evt.type == SDL2.SDL_MOUSEMOTION || evt.type == SDL2.SDL_MOUSEBUTTONDOWN || evt.type == SDL2.SDL_MOUSEBUTTONUP
                 this.didMouseEventOccur = true
@@ -320,9 +352,9 @@ module InputModule
                     @debug("Mouse button down at $(this.mousePosition)")
                 end
 
-                ui_hit_active = JulGame.MAIN.scene.uiElements !== nothing && !(JulGame.IS_EDITOR && !JulGame.MAIN.isGameModeRunningInEditor)
+                ui_hit_active = JulGame.main_loop().scene.uiElements !== nothing && !(JulGame.IS_EDITOR && !JulGame.main_loop().isGameModeRunningInEditor)
                 if ui_hit_active
-                    if JulGame.MAIN.scene.camera === nothing
+                    if JulGame.main_loop().scene.camera === nothing
                         @warn ("Camera is not set in the main scene.")
                         continue
                     end
@@ -337,27 +369,36 @@ module InputModule
                     buf = this.uiHitTestBuffer
                     clear!(buf)
                     for element in elementsOrderedByLayerDescending
-                        skipElement = !element.isActive
-                        # Re-check here (despite build-time paring) because a click
-                        # handler earlier in this loop can deactivate a canvas
-                        if !skipElement && element in _inactiveCanvasChildren
-                            skipElement = true
-                        end
-                        if (isa(element, JulGame.IEntity) || isa(element, JulGame.IUIElement)) && element.ignoreInputEvents
-                            skipElement = true
+                        skipElement = false
+                        try
+                            skipElement = !element.isActive
+                            # Re-check here (despite build-time paring) because a click
+                            # handler earlier in this loop can deactivate a canvas
+                            if !skipElement && is_element_in(_inactiveCanvasChildren, element)
+                                skipElement = true
+                            end
+                            if (isa(element, JulGame.IEntity) || isa(element, JulGame.IUIElement)) && element.ignoreInputEvents
+                                skipElement = true
+                            end
+                        catch e
+                            JulGame.log_exception("ui hit test", e)
+                            continue
                         end
                         if skipElement
-                            @debug "Skipping element $(element.name) - isActive: $(element.isActive)"
                             continue
                         end
 
-                        elementPosition = get_element_position(element)
-                        elementSize = get_element_size(element)
-                        push_rect!(
-                            buf, element,
-                            elementPosition.x, elementPosition.y,
-                            elementPosition.x + elementSize.x, elementPosition.y + elementSize.y,
-                        )
+                        try
+                            elementPosition = get_element_position(element)
+                            elementSize = get_element_size(element)
+                            push_rect!(
+                                buf, element,
+                                Float64(elementPosition.x), Float64(elementPosition.y),
+                                Float64(elementPosition.x) + Float64(elementSize.x), Float64(elementPosition.y) + Float64(elementSize.y),
+                            )
+                        catch e
+                            JulGame.log_exception("ui hit test", e)
+                        end
                     end
                     hit_idx = lib_available() ?
                         run_static_hit_test_batch!(buf, mouseX, mouseY) :
@@ -365,7 +406,15 @@ module InputModule
 
                     for i in 1:buf.count
                         element = buf.elements[i]
-                        if i != hit_idx
+                        is_inside = hit_idx != -1 && (
+                            i == hit_idx || (
+                                i > hit_idx && is_mouse_inside_element_julia(
+                                    mouseX, mouseY,
+                                    buf.xs[i], buf.ys[i], buf.rights[i], buf.bottoms[i],
+                                )
+                            )
+                        )
+                        if !is_inside
                             element.isHovered = false
                             continue
                         end
@@ -382,10 +431,16 @@ module InputModule
                                 (canClickOnThisElement && evt.type == SDL2.SDL_MOUSEBUTTONUP)
 
                             if shouldHandleEvent
-                                JulGame.UI.handle_event(element, evt, mouseX, mouseY)
+                                try
+                                    JulGame.UI.handle_event(element, evt, mouseX, mouseY)
+                                catch e
+                                    JulGame.log_exception("ui handle_event", e)
+                                end
                                 if evt.type == SDL2.SDL_MOUSEBUTTONDOWN
                                     push!(this.elementsBeingClickedDownOn, element)
                                 end
+                            elseif evt.type == SDL2.SDL_MOUSEMOTION
+                                element.isHovered = false
                             end
                             if element.isHovered
                                 hoveredAnElementAlready = true
@@ -397,7 +452,7 @@ module InputModule
                         end
                     end
                     if evt.type == SDL2.SDL_MOUSEBUTTONUP
-                        this.elementsBeingClickedDownOn = []
+                        this.elementsBeingClickedDownOn = HitTestElement[]
                     end
                 end
 
@@ -474,6 +529,17 @@ module InputModule
 
         end
 
+        # No mouse event this frame: sample the cursor anyway so a stuck motion
+        # queue still updates. Skip this when an event already set the position.
+        if !mouse_from_event
+            previous_mouse = this.mousePosition
+            blank_event = Ref{SDL2.SDL_Event}()
+            _refresh_logical_mouse!(this, blank_event[], false)
+            if this.mousePosition.x != previous_mouse.x || this.mousePosition.y != previous_mouse.y
+                this.didMouseMotionOccur = true
+            end
+        end
+
         update_joystick_state!(this)
 
         # if this.isTestButtonClicked
@@ -541,6 +607,9 @@ module InputModule
         this.prevGamepadButton = buttonHeld
     end
 
+    # The callback is a dynamically assigned function, so a trimmed build leaves it out
+    call_editor_callback(this::Input, evt) = this.editorCallback(evt)
+
     function check_scan_code(this::Input, keyboardState, keyState, scanCodes)
         for scanCode in scanCodes
             try
@@ -561,7 +630,7 @@ module InputModule
         end
 
         # If we have access to the WindowManager through MAIN, delegate window events to it
-        if JulGame.MAIN !== nothing && JulGame.MAIN.windowManager !== nothing
+        if JulGame.MAIN !== nothing && JulGame.main_loop().windowManager !== nothing
             JulGame.WindowManagerModule.handle_window_event(event.window)
         end
     end

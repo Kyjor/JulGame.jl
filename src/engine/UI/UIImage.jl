@@ -9,6 +9,7 @@ module UIImageModule
     
     export UIImage
     mutable struct UIImage <: UI.UIElement
+        base::UI.UIElementInstance
         path::String
         rotation::Float64
         color::NTuple{4, Int}
@@ -24,27 +25,32 @@ module UIImageModule
         needsEffectUpdate::Bool
         effectCacheKey::String
          
-        function UIImage(path::String="Default";
-            id::String=JulGame.generate_uuid(), 
-            name::String="Image",
-            anchor::Symbol = :none,
-            anchorOffset::Math.Vector2 = Math.Vector2(0,0), 
-            crop::Union{Ptr{Nothing}, Math.Vector4} = C_NULL,
-            layer::Int=0,
-            position::Math.Vector2 = Math.Vector2(0,0), 
-            isActive::Bool=true,
-            persistentBetweenScenes::Bool=false,
-            color::NTuple{4, Int}=(255, 255, 255, 255), 
-            size::Math.Vector2=Math.Vector2(0,0), 
-            parent::Union{UI.UIElement, Nothing, JulGame.IEntity, JulGame.ISprite}=nothing,
-            rotation::Float64=0.0,
-            clickEvents::Vector{Function} = Function[],
-            hoverEnterEvents::Vector{Function} = Function[],
-            hoverExitEvents::Vector{Function} = Function[],
-            useEffectTexture::Bool = true,
-            forceClickCheck::Bool = false,
-        )
+        # Positional so a caller can hand in one concrete `parent` / `crop`. The keyword method below is the
+        # one scripts call; it is inlined and splits those unions first. A keyword value that is a union
+        # (`parent` on a UI element) is unresolved under `juliac --trim`.
+        function UIImage(
+            path::String,
+            parent::P,
+            id::String,
+            name::String,
+            anchor::Symbol,
+            anchorOffset::Math.Vector2,
+            crop::CR,
+            layer::Int,
+            position::Math.Vector2,
+            isActive::Bool,
+            persistentBetweenScenes::Bool,
+            color::NTuple{4, Int},
+            size::Math.Vector2,
+            rotation::Float64,
+            clickEvents,
+            hoverEnterEvents,
+            hoverExitEvents,
+            useEffectTexture::Bool,
+            forceClickCheck::Bool,
+        ) where {P, CR}
             this = new()
+            setfield!(this, :base, UI.UIElementInstance())
 
             this.anchor = deepcopy(UI.anchor_types)
             this.isActive = isActive
@@ -84,7 +90,58 @@ module UIImageModule
             return this
         end
     end
-    
+
+    # Inlined so `UIImage(...; parent = element.parent)` resolves under `juliac --trim`: `parent` and `crop`
+    # are unions, and a keyword call cannot carry a union. Each branch below passes one concrete value.
+    Base.@constprop :aggressive @inline function UIImage(path::String = "Default";
+        id::String = JulGame.generate_uuid(),
+        name::String = "Image",
+        anchor::Symbol = :none,
+        anchorOffset::Math.Vector2 = Math.Vector2(0, 0),
+        crop::Union{Ptr{Nothing}, Math.Vector4} = C_NULL,
+        layer::Int = 0,
+        position::Math.Vector2 = Math.Vector2(0, 0),
+        isActive::Bool = true,
+        persistentBetweenScenes::Bool = false,
+        color::NTuple{4, Int} = (255, 255, 255, 255),
+        size::Math.Vector2 = Math.Vector2(0, 0),
+        parent = nothing,
+        rotation::Float64 = 0.0,
+        clickEvents = ClickCallback[],
+        hoverEnterEvents = HoverCallback[],
+        hoverExitEvents = HoverCallback[],
+        useEffectTexture::Bool = true,
+        forceClickCheck::Bool = false,
+    )
+        return _uiimage_parent(path, parent, crop, id, name, anchor, anchorOffset, layer, position, isActive, persistentBetweenScenes, color, size, rotation, clickEvents, hoverEnterEvents, hoverExitEvents, useEffectTexture, forceClickCheck)
+    end
+
+    Base.@constprop :aggressive @inline function _uiimage_parent(path, parent, crop, id, name, anchor, anchorOffset, layer, position, isActive, persistent, color, size, rotation, clickEvents, hoverEnter, hoverExit, useEffect, forceClick)
+        if parent isa JulGame.Component.SpriteModule.InternalSprite
+            return _uiimage_crop(path, parent, crop, id, name, anchor, anchorOffset, layer, position, isActive, persistent, color, size, rotation, clickEvents, hoverEnter, hoverExit, useEffect, forceClick)
+        elseif parent isa JulGame.EntityModule.Entity
+            return _uiimage_crop(path, parent, crop, id, name, anchor, anchorOffset, layer, position, isActive, persistent, color, size, rotation, clickEvents, hoverEnter, hoverExit, useEffect, forceClick)
+        elseif parent isa UIImage
+            return _uiimage_crop(path, parent, crop, id, name, anchor, anchorOffset, layer, position, isActive, persistent, color, size, rotation, clickEvents, hoverEnter, hoverExit, useEffect, forceClick)
+        elseif parent isa JulGame.UI.TextBoxModule.TextBox
+            return _uiimage_crop(path, parent, crop, id, name, anchor, anchorOffset, layer, position, isActive, persistent, color, size, rotation, clickEvents, hoverEnter, hoverExit, useEffect, forceClick)
+        elseif parent isa JulGame.UI.RectangleModule.Rectangle
+            return _uiimage_crop(path, parent, crop, id, name, anchor, anchorOffset, layer, position, isActive, persistent, color, size, rotation, clickEvents, hoverEnter, hoverExit, useEffect, forceClick)
+        elseif parent isa JulGame.UI.ScreenButtonModule.ScreenButton
+            return _uiimage_crop(path, parent, crop, id, name, anchor, anchorOffset, layer, position, isActive, persistent, color, size, rotation, clickEvents, hoverEnter, hoverExit, useEffect, forceClick)
+        else
+            return _uiimage_crop(path, nothing, crop, id, name, anchor, anchorOffset, layer, position, isActive, persistent, color, size, rotation, clickEvents, hoverEnter, hoverExit, useEffect, forceClick)
+        end
+    end
+
+    Base.@constprop :aggressive @inline function _uiimage_crop(path, parent, crop, id, name, anchor, anchorOffset, layer, position, isActive, persistent, color, size, rotation, clickEvents, hoverEnter, hoverExit, useEffect, forceClick)
+        if crop isa Math.Vector4
+            return UIImage(path, parent, id, name, anchor, anchorOffset, crop, layer, position, isActive, persistent, color, size, rotation, clickEvents, hoverEnter, hoverExit, useEffect, forceClick)
+        else
+            return UIImage(path, parent, id, name, anchor, anchorOffset, C_NULL, layer, position, isActive, persistent, color, size, rotation, clickEvents, hoverEnter, hoverExit, useEffect, forceClick)
+        end
+    end
+
     function UI.render(this::UIImage)
         if (this.surface == C_NULL || 
             JulGame.Renderer::Ptr{SDL2.SDL_Renderer} == C_NULL || 
@@ -313,7 +370,7 @@ module UIImageModule
         this.surface = C_NULL
         this.texture = C_NULL
 
-        MAIN.scene.uiElements = filter(x -> x !== this, MAIN.scene.uiElements)
+        JulGame.main_loop().scene.uiElements = filter(x -> x !== this, JulGame.main_loop().scene.uiElements)
     end
 
     function UI.set_color(this::UIImage)
@@ -367,24 +424,15 @@ module UIImageModule
         )
 
         UI.initialize(newImage)
-        push!(MAIN.scene.uiElements, newImage)
+        push!(JulGame.main_loop().scene.uiElements, newImage)
         return newImage
     end
 
-    function UI.add_click_event(this::UIImage, event)
-        push!(this.clickEvents, event)
-    end
 
-    function Base.setproperty!(this::UIImage, s::Symbol, x)
+    # Fields of `UIElementInstance` never get here (the `IUIElement` property setter stores those on `base`).
+    function UI.set_element_field!(this::UIImage, s::Symbol, x)
         @debug("setting image property $(s) to: $(x)")
         try
-            if hasfield(UI.UIElementInstance, s)
-                #@debug "setting UIElement property $(s) to: $(x)"
-                invoke(Base.setproperty!, Tuple{UI.UIElement, Symbol, Any}, this, s, x)
-                return
-            else
-                #@debug "setting UIImage property $(s) to: $(x)"
-            end
             if s == :path
                 @debug("setting path to: $(x)")
                 xstr = String(x)
@@ -399,7 +447,7 @@ module UIImageModule
                         SDL2.SDL_DestroyTexture(et)
                         this.effectTexture = C_NULL
                     end
-                    setfield!(this, s, xstr)
+                    setfield!(this, :path, xstr)
                     UI.load_image(this, xstr)
                     # Never leave effectCacheKey as "" — update_effects would cache under "" and reuse the wrong texture on the next path change.
                     if eff_nonempty
@@ -407,7 +455,7 @@ module UIImageModule
                         this.needsEffectUpdate = true
                     end
                 elseif isdefined(this, :path) && getfield(this, :path) != xstr && isempty(strip(xstr))
-                    setfield!(this, s, xstr)
+                    setfield!(this, :path, xstr)
                     UI.load_image(this, xstr)
                     if eff_nonempty
                         this.effectCacheKey = generate_effect_cache_key(this)
@@ -416,37 +464,13 @@ module UIImageModule
                 end
                 return
             end
-            setfield!(this, s, x)
+            JulGame.set_field_converted!(this, s, x)
         catch e
-            @error "Error setting image property $(s) to: $(x)"
-            @error "Error: $e"
-            Base.show_backtrace(stderr, catch_backtrace())
+            JulGame.log_exception("Error setting image property $(s)", e)
         end
     end
     
     # Helpers to serialize effects and generate cache keys (mirrors TextBox)
-    function serialize_effects(effects::Vector{Any})::String
-        if isempty(effects)
-            return "[]"
-        end
-        parts = String[]
-        for eff in effects
-            T = typeof(eff)
-            fnames = fieldnames(T)
-            vals = String[]
-            for f in fnames
-                v = getfield(eff, f)
-                if v isa Ptr
-                    push!(vals, string(f, "=Ptr"))
-                else
-                    push!(vals, string(f, "=", v))
-                end
-            end
-            push!(parts, string(nameof(T), "(", join(vals, ","), ")"))
-        end
-        return "[" * join(parts, ";") * "]"
-    end
-
     function generate_effect_cache_key(this::UIImage)::String
         has_crop = this.crop != C_NULL && this.crop != Math.Vector4(0, 0, 0, 0)
         if has_crop
@@ -534,6 +558,8 @@ module UIImageModule
         return apply_effects!(this, style.effects)
     end
     
+    EffectsModule.image_of(target::EffectsModule.ImageTarget) = target.image::UIImage
+
     function update_effects(this::UIImage)
         if isempty(this.effects)
             return
@@ -617,8 +643,8 @@ module UIImageModule
     # half (texture upload) runs on the main thread in pump_effect_bakes!, called
     # once per frame by the game loop. With a single thread the jobs run one per
     # frame on the main thread instead. Only CPU-only effects are supported.
-    const EFFECT_BAKE_RESULTS = Channel{Tuple{Any, String, Ptr{SDL2.SDL_Surface}}}(Inf)
-    const EFFECT_BAKE_SYNC_QUEUE = Vector{Any}()
+    const EFFECT_BAKE_RESULTS = Channel{Tuple{UIImage, String, Ptr{SDL2.SDL_Surface}}}(Inf)
+    const EFFECT_BAKE_SYNC_QUEUE = Tuple{UIImage, String, Ptr{SDL2.SDL_Surface}, Int, Int, Vector{Any}}[]
     const EFFECT_BAKE_PENDING = Threads.Atomic{Int}(0)
     const EFFECT_BAKE_MAX_UPLOADS_PER_FRAME = 2
 
@@ -692,7 +718,7 @@ module UIImageModule
                     end
                 catch e
                     Threads.atomic_sub!(EFFECT_BAKE_PENDING, 1)
-                    @error "UIImage effect bake failed: $e"
+                    JulGame.log_exception("UIImage effect bake failed", e)
                 end
             end
         else
@@ -720,7 +746,7 @@ module UIImageModule
                 end
             catch e
                 Threads.atomic_sub!(EFFECT_BAKE_PENDING, 1)
-                @error "UIImage effect bake failed: $e"
+                JulGame.log_exception("UIImage effect bake failed", e)
             end
         end
     end

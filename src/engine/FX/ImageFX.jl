@@ -415,7 +415,7 @@ module ImageFXModule
         dest_buffer = Vector{UInt8}(undef, total_bytes)
     
         unsafe_copyto!(pointer(src_buffer), pixels_ptr, total_bytes)
-        dest_buffer .= src_buffer
+        copyto!(dest_buffer, src_buffer)
     
         if direction in ("TopToBottom", "BottomToTop")
             empty_rows = round(Int, height * (1.0 - percentage))
@@ -486,11 +486,62 @@ module ImageFXModule
     # Returns
     - The sprite with modified pixel data
     """
+    _null_surface() = Ptr{SDL2.LibSDL2.SDL_Surface}(C_NULL)
+    _null_texture() = Ptr{SDL2.LibSDL2.SDL_Texture}(C_NULL)
+
+    function _live_surface(surface)::Ptr{SDL2.LibSDL2.SDL_Surface}
+        surface isa Ptr{SDL2.LibSDL2.SDL_Surface} || return _null_surface()
+        return surface
+    end
+
+    # `pixels` is `Ptr{Cvoid}`. `convert(Ptr{UInt8}, ...)` is a runtime miss under trim.
+    function _pixels_u8(surface::Ptr{SDL2.LibSDL2.SDL_Surface})::Ptr{UInt8}
+        return reinterpret(Ptr{UInt8}, unsafe_load(surface).pixels)
+    end
+
+    # Joining the two pointer types here avoids `convert` into the sprite's union field, which trim misses.
+    function _slot_surface(p::Ptr{SDL2.LibSDL2.SDL_Surface})
+        if p === _null_surface()
+            return Ptr{Nothing}(C_NULL)
+        end
+        return p
+    end
+
+    function _slot_texture(p::Ptr{SDL2.LibSDL2.SDL_Texture})
+        if p === _null_texture()
+            return Ptr{Nothing}(C_NULL)
+        end
+        return p
+    end
+
+    function _live_texture(texture)::Ptr{SDL2.LibSDL2.SDL_Texture}
+        texture isa Ptr{SDL2.LibSDL2.SDL_Texture} || return _null_texture()
+        return texture
+    end
+
+    function _sweep_hides(fill::Float64, pixel_angle::Float64, clockwise::Bool, start_angle_norm::Float64)::Bool
+        fill >= 1.0 && return false
+        sweep = deg2rad(360.0 * (1.0 - fill))
+        if clockwise
+            end_angle = start_angle_norm + sweep
+            if end_angle <= 2π
+                return pixel_angle >= start_angle_norm && pixel_angle <= end_angle
+            end
+            return pixel_angle >= start_angle_norm || pixel_angle <= end_angle - 2π
+        end
+        end_angle = start_angle_norm - sweep
+        if end_angle >= 0
+            return pixel_angle >= end_angle && pixel_angle <= start_angle_norm
+        end
+        return pixel_angle >= end_angle + 2π || pixel_angle <= start_angle_norm
+    end
+
     function gfx_clock_hand_sweep(sprite::SpriteModule.InternalSprite, percentage::Float64; start_angle::Float64=0.0, clockwise::Bool=true, highlight_below::Float64=-1.0, bake_tint::NTuple{3, Int}=(255, 255, 255))
         percentage = clamp(percentage, 0.0, 1.0)
         highlight_below = highlight_below < 0.0 ? -1.0 : clamp(highlight_below, 0.0, 1.0)
-        
-        if sprite.image == C_NULL
+
+        image = _live_surface(sprite.image)
+        if image === _null_surface()
             @error "Cannot apply clock hand sweep: sprite has no image"
             return sprite
         end
@@ -499,15 +550,15 @@ module ImageFXModule
         cache_key = sprite.imagePath
         sweep_ck = (objectid(sprite), cache_key)
         sweep_stamp = (percentage, highlight_below)
-        if get(_CLOCK_SWEEP_LAST_PERCENT, sweep_ck, nothing) == sweep_stamp
+        if haskey(_CLOCK_SWEEP_LAST_PERCENT, sweep_ck) && _CLOCK_SWEEP_LAST_PERCENT[sweep_ck] == sweep_stamp
             return sprite
         end
         
         # Cache the original surface if not already cached
         if !haskey(ORIGINAL_SPRITE_CACHE, cache_key)
             # Make a backup of the original surface
-            original_surface = SDL2.SDL_DuplicateSurface(sprite.image)
-            if original_surface == C_NULL
+            original_surface = _live_surface(SDL2.SDL_DuplicateSurface(image))
+            if original_surface === _null_surface()
                 @error "Failed to duplicate original surface for caching"
                 return sprite
             end
@@ -516,19 +567,23 @@ module ImageFXModule
         end
         
         # Get the original surface from cache
-        original_surface = ORIGINAL_SPRITE_CACHE[cache_key]
+        original_surface = _live_surface(ORIGINAL_SPRITE_CACHE[cache_key])
+        original_surface === _null_surface() && return sprite
         
-        # Access the raw pixel data from the SDL_Surface
-        surface = unsafe_wrap(Array, original_surface, 10; own = false)[1]
+        # unsafe_wrap's keyword form does not stay concrete under trim.
+        surface = unsafe_load(original_surface)
         width = surface.w
         height = surface.h
-        format = unsafe_wrap(Array, surface.format, 10; own = false)[1]
-        bpp = format.BytesPerPixel
+        format_ptr = surface.format
+        null_format = Ptr{SDL2.LibSDL2.SDL_PixelFormat}(C_NULL)
+        bpp = format_ptr === null_format ? 4 : Int(unsafe_load(format_ptr).BytesPerPixel)
+        format_code = format_ptr === null_format ? UInt32(0) : unsafe_load(format_ptr).format
         
         # Create a new surface to work with
-        new_surface = SDL2.SDL_CreateRGBSurfaceWithFormat(0, width, height, 32, format.format)
+        new_surface = SDL2.SDL_CreateRGBSurfaceWithFormat(0, width, height, 32, format_code)
         
-        if new_surface == C_NULL
+        new_surface = _live_surface(new_surface)
+        if new_surface === _null_surface()
             @error "Failed to create new surface for clock hand sweep"
             return sprite
         end
@@ -540,7 +595,7 @@ module ImageFXModule
         SDL2.SDL_LockSurface(new_surface)
         
         # Get pixel data as bytes
-        pixels_ptr = convert(Ptr{UInt8}, unsafe_load(new_surface).pixels)
+        pixels_ptr = _pixels_u8(new_surface)
         total_bytes = height * width * bpp
         
         # Create buffer arrays for processing
@@ -565,7 +620,7 @@ module ImageFXModule
         sweep_angle_rad = deg2rad(sweep_angle_deg)
         
         # Copy the buffer to destination first
-        dest_buffer .= src_buffer
+        copyto!(dest_buffer, src_buffer)
         
         # Early exit if nothing should be hidden (percentage = 1.0)
         if percentage >= 1.0 && highlight_below < 0.0
@@ -578,15 +633,17 @@ module ImageFXModule
             SpriteModule.release_sprite_texture_for_mutation!(sprite)
             
             # Clean up previous image
-            if sprite.image != C_NULL && sprite.image != original_surface && !SpriteModule.is_shared_surface(sprite.image)
-                SDL2.SDL_FreeSurface(sprite.image)
+            current = _live_surface(sprite.image)
+            if current !== _null_surface() && current !== original_surface && !SpriteModule.is_shared_surface(current)
+                SDL2.SDL_FreeSurface(current)
             end
             
             # Update sprite with new surface (private; do not add to TEXTURE_CACHE)
-            sprite.image = new_surface
-            sprite.texture = SDL2.SDL_CreateTextureFromSurface(JulGame.Renderer, new_surface)
-            if sprite.texture != C_NULL
-                SDL2.SDL_SetTextureBlendMode(sprite.texture, SDL2.SDL_BLENDMODE_BLEND)
+            sprite.image = _slot_surface(new_surface)
+            tex = _live_texture(SDL2.SDL_CreateTextureFromSurface(JulGame.Renderer, new_surface))
+            sprite.texture = _slot_texture(tex)
+            if tex !== _null_texture()
+                SDL2.SDL_SetTextureBlendMode(tex, SDL2.SDL_BLENDMODE_BLEND)
             end
             
             _CLOCK_SWEEP_LAST_PERCENT[sweep_ck] = sweep_stamp
@@ -594,23 +651,6 @@ module ImageFXModule
         end
 
         start_angle_norm = start_rad < 0 ? start_rad + 2π : start_rad
-        function hides(fill::Float64, pixel_angle::Float64)::Bool
-            fill >= 1.0 && return false
-            sweep = deg2rad(360.0 * (1.0 - fill))
-            if clockwise
-                end_angle = start_angle_norm + sweep
-                if end_angle <= 2π
-                    return pixel_angle >= start_angle_norm && pixel_angle <= end_angle
-                end
-                return pixel_angle >= start_angle_norm || pixel_angle <= end_angle - 2π
-            end
-            end_angle = start_angle_norm - sweep
-            if end_angle >= 0
-                return pixel_angle >= end_angle && pixel_angle <= start_angle_norm
-            end
-            return pixel_angle >= end_angle + 2π || pixel_angle <= start_angle_norm
-        end
-        
         # Process each pixel
         @inbounds for y in 0:(height-1)
             for x in 0:(width-1)
@@ -626,9 +666,9 @@ module ImageFXModule
                 tinting = highlight_below >= 0.0
                 outer_fill = tinting ? max(percentage, highlight_below) : percentage
                 inner_fill = tinting ? min(percentage, highlight_below) : percentage
-                if hides(outer_fill, pixel_angle)
-                    dest_buffer[alpha_index + 1] = 0
-                elseif tinting && inner_fill < outer_fill && hides(inner_fill, pixel_angle)
+                if _sweep_hides(outer_fill, pixel_angle, clockwise, start_angle_norm)
+                    dest_buffer[alpha_index + 1] = 0x00
+                elseif tinting && inner_fill < outer_fill && _sweep_hides(inner_fill, pixel_angle, clockwise, start_angle_norm)
                     for byte_offset in 0:(bpp-2)
                         dest_buffer[pixel_index + byte_offset + 1] = 0xFF
                     end
@@ -651,15 +691,17 @@ module ImageFXModule
         SpriteModule.release_sprite_texture_for_mutation!(sprite)
         
         # Clean up previous image
-        if sprite.image != C_NULL && sprite.image != original_surface && !SpriteModule.is_shared_surface(sprite.image)
-            SDL2.SDL_FreeSurface(sprite.image)
+        current = _live_surface(sprite.image)
+        if current !== _null_surface() && current !== original_surface && !SpriteModule.is_shared_surface(current)
+            SDL2.SDL_FreeSurface(current)
         end
         
         # Update sprite with new surface (private; do not add to TEXTURE_CACHE)
-        sprite.image = new_surface
-        sprite.texture = SDL2.SDL_CreateTextureFromSurface(JulGame.Renderer, new_surface)
-        if sprite.texture != C_NULL
-            SDL2.SDL_SetTextureBlendMode(sprite.texture, SDL2.SDL_BLENDMODE_BLEND)
+        sprite.image = _slot_surface(new_surface)
+        tex = _live_texture(SDL2.SDL_CreateTextureFromSurface(JulGame.Renderer, new_surface))
+        sprite.texture = _slot_texture(tex)
+        if tex !== _null_texture()
+            SDL2.SDL_SetTextureBlendMode(tex, SDL2.SDL_BLENDMODE_BLEND)
         end
         
         _CLOCK_SWEEP_LAST_PERCENT[sweep_ck] = sweep_stamp
@@ -764,7 +806,7 @@ module ImageFXModule
         radius_threshold = max_distance * percentage
         
         # Copy the buffer to destination first
-        dest_buffer .= src_buffer
+        copyto!(dest_buffer, src_buffer)
         
         # Process each pixel
         @inbounds for y in 0:(height-1)
@@ -780,7 +822,7 @@ module ImageFXModule
                     # Set alpha channel to zero (every 4th byte in RGBA)
                     alpha_index = pixel_index + (bpp - 1)  # Last byte is alpha
                     if alpha_index < length(dest_buffer) && (alpha_index % bpp) == (bpp - 1)
-                        dest_buffer[alpha_index + 1] = 0
+                        dest_buffer[alpha_index + 1] = 0x00
                     end
                 else
                     # Optional: create a soft edge by fading transparency at the boundary
