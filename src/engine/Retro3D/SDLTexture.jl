@@ -1,14 +1,16 @@
-mutable struct Retro3DRenderPass <: AbstractWorldRenderPass
+mutable struct Retro3DRenderPass{F} <: AbstractWorldRenderPass
     raycaster::Retro3DRenderer
     renderer::Ptr{SDL2.SDL_Renderer}
     texture::Ptr{SDL2.SDL_Texture}
     destination::Base.RefValue{SDL2.SDL_Rect}
+    after_render!::F
 end
 
 function create_render_pass(
     raycaster::Retro3DRenderer,
     destination::SDL2.SDL_Rect;
     renderer::Ptr{SDL2.SDL_Renderer}=JulGame.Renderer,
+    after_render! = nothing,
 )
     if renderer == C_NULL
         throw(ArgumentError("A live SDL_Renderer is required for a Retro3D render pass"))
@@ -32,7 +34,7 @@ function create_render_pass(
         @warn "Failed to set Retro3D texture to nearest-neighbor scaling: $(unsafe_string(SDL2.SDL_GetError()))"
     end
 
-    pass = Retro3DRenderPass(raycaster, renderer, texture, Ref(destination))
+    pass = Retro3DRenderPass(raycaster, renderer, texture, Ref(destination), after_render!)
     register_world_render_pass!(pass)
     return pass
 end
@@ -42,16 +44,20 @@ function create_render_pass(
     output_width::Integer,
     output_height::Integer;
     renderer::Ptr{SDL2.SDL_Renderer}=JulGame.Renderer,
+    after_render! = nothing,
 )
     if output_width <= 0 || output_height <= 0 || output_width > typemax(Int32) || output_height > typemax(Int32)
         throw(ArgumentError("Retro3D output dimensions must be positive Int32 values"))
     end
     destination = SDL2.SDL_Rect(0, 0, Int32(output_width), Int32(output_height))
-    return create_render_pass(raycaster, destination; renderer=renderer)
+    return create_render_pass(raycaster, destination; renderer=renderer, after_render! = after_render!)
 end
 
 function render_world_pass!(pass::Retro3DRenderPass)
     render_frame!(pass.raycaster)
+    if pass.after_render! !== nothing
+        pass.after_render!(pass.raycaster)
+    end
     pixels = pass.raycaster.framebuffer
     pitch = Int32(sizeof(UInt32) * pass.raycaster.width)
     update_result = GC.@preserve pixels begin

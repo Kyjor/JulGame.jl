@@ -65,6 +65,40 @@ end
     @test camera.heading ≈ Float32(pi / 2)
 end
 
+@testset "Retro3D hitscan sprite targeting" begin
+    map = retro3d_open_map(8, 8)
+    camera = Retro3D.Retro3DCamera(2.5f0, 3.5f0; heading=0.0f0)
+    sprites = Retro3D.Retro3DSpriteBuffer(2)
+    Retro3D.add_sprite!(sprites, Retro3D.Retro3DSprite(5.5f0, 3.5f0, 1.0f0, UInt32(0xe94f37ff)))
+
+    @test Retro3D.cast_hitscan(map, camera, sprites) == 1
+
+    off_center = Retro3D.Retro3DSpriteBuffer(1)
+    Retro3D.add_sprite!(off_center, Retro3D.Retro3DSprite(5.5f0, 4.5f0, 1.0f0, UInt32(0x30d5c8ff)))
+    @test Retro3D.cast_hitscan(map, camera, off_center) == 0
+end
+
+@testset "Retro3D hitscan is blocked by walls" begin
+    width = 7
+    height = 5
+    cells = fill(UInt8(0), width * height)
+    for x in 1:width
+        cells[x] = 0x01
+        cells[(height - 1) * width + x] = 0x01
+    end
+    for y in 1:height
+        cells[(y - 1) * width + 1] = 0x01
+        cells[(y - 1) * width + width] = 0x01
+    end
+    cells[(3 - 1) * width + 4] = 0x02
+    map = Retro3D.Retro3DMap(width, height, cells)
+    camera = Retro3D.Retro3DCamera(2.5f0, 2.5f0; heading=0.0f0)
+    sprites = Retro3D.Retro3DSpriteBuffer(1)
+    Retro3D.add_sprite!(sprites, Retro3D.Retro3DSprite(5.5f0, 2.5f0, 1.0f0, UInt32(0xe94f37ff)))
+
+    @test Retro3D.cast_hitscan(map, camera, sprites) == 0
+end
+
 @testset "Retro3D billboard projection" begin
     map = retro3d_open_map(8, 8)
     camera = Retro3D.Retro3DCamera(2.5f0, 3.5f0; heading=0.0f0)
