@@ -168,3 +168,65 @@ end
     allocated_bytes = @allocated Retro3D.render_frame!(renderer)
     @test allocated_bytes == 0
 end
+
+module Retro3DAITelemetryTests
+using Test
+using JulGame
+
+const Retro3D = JulGame.Retro3DModule
+include("../../examples/retro3d_demo_ai.jl")
+using .Retro3DDemoAI
+
+@testset "Retro3D demo telemetry rolling profile" begin
+    telemetry = PlayerTelemetry(2)
+    record_player_telemetry!(telemetry, -1.0f0, 0.0f0, 4.0f0)
+    record_player_telemetry!(telemetry, -1.0f0, -1.0f0, 6.0f0)
+
+    @test player_strafe_bias(telemetry) ≈ -1.0f0
+    @test player_forward_bias(telemetry) ≈ -0.5f0
+    @test player_retreat_bias(telemetry) ≈ 0.5f0
+    @test average_engagement_distance(telemetry) ≈ 5.0f0
+
+    record_player_telemetry!(telemetry, 1.0f0, 1.0f0, 2.0f0)
+    @test player_strafe_bias(telemetry) ≈ 0.0f0
+    @test player_forward_bias(telemetry) ≈ 0.0f0
+    @test average_engagement_distance(telemetry) ≈ 4.0f0
+
+    record_player_telemetry!(telemetry, 0.0f0, 0.0f0, 4.0f0)
+    allocated_bytes = @allocated record_player_telemetry!(telemetry, 0.5f0, -0.5f0, 3.0f0)
+    @test allocated_bytes == 0
+end
+
+function ai_test_open_map()
+    width = 8
+    height = 8
+    cells = fill(UInt8(0), width * height)
+    for x in 1:width
+        cells[x] = 0x01
+        cells[(height - 1) * width + x] = 0x01
+    end
+    for y in 1:height
+        cells[(y - 1) * width + 1] = 0x01
+        cells[(y - 1) * width + width] = 0x01
+    end
+    return Retro3D.Retro3DMap(width, height, cells)
+end
+
+@testset "Retro3D demo AI frame update uses preallocated state" begin
+    map = ai_test_open_map()
+    camera = Retro3D.Retro3DCamera(2.5f0, 3.5f0; heading=0.0f0)
+    sprite = Retro3D.Retro3DSprite(5.5f0, 3.5f0, 1.0f0, DEMO_ENEMY_PURSUIT_COLOR)
+    enemy = DemoEnemy(sprite)
+    for _ in 1:12
+        record_enemy_telemetry!(enemy, camera, 1.0f0, 0.0f0)
+    end
+    enemy.last_logged_mode = 0x01
+
+    update_enemy!(enemy, camera, map, 1.0f0 / 60.0f0)
+    @test enemy.tactic_color == DEMO_ENEMY_FLANK_COLOR
+    @test sprite.color == DEMO_ENEMY_FLANK_COLOR
+
+    allocated_bytes = @allocated update_enemy!(enemy, camera, map, 1.0f0 / 60.0f0)
+    @test allocated_bytes == 0
+end
+end

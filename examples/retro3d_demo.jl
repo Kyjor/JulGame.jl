@@ -10,11 +10,10 @@ const DEMO_WINDOW_HEIGHT = 600
 const DEMO_MOVE_SPEED = 3.0f0
 const DEMO_TURN_SPEED = 2.2f0
 const DEMO_COLLISION_RADIUS = 0.18f0
-const DEMO_ENEMY_SPEED = 0.45f0
-const DEMO_ENEMY_STOP_DISTANCE = 0.85f0
-const DEMO_ENEMY_FLASH_SECONDS = 0.14f0
-const DEMO_ENEMY_FLASH_COLOR = UInt32(0xffffffff)
 const DEMO_SHOT_COOLDOWN = 0.20f0
+
+include("retro3d_demo_ai.jl")
+using .Retro3DDemoAI
 
 @inline function set_demo_cell!(cells::Vector{UInt8}, width::Int, x::Int, y::Int, value::UInt8)
     @inbounds cells[(y - 1) * width + x] = value
@@ -82,54 +81,7 @@ end
 end
 
 @inline function demo_can_stand(map::Retro3D.Retro3DMap, x::Float32, y::Float32)::Bool
-    radius = DEMO_COLLISION_RADIUS
-    return demo_walkable(map, x - radius, y - radius) &&
-           demo_walkable(map, x + radius, y - radius) &&
-           demo_walkable(map, x - radius, y + radius) &&
-           demo_walkable(map, x + radius, y + radius)
-end
-
-mutable struct DemoEnemy
-    sprite::Retro3D.Retro3DSprite
-    health::Int32
-    speed::Float32
-    flash_remaining::Float32
-    base_color::UInt32
-end
-
-DemoEnemy(sprite::Retro3D.Retro3DSprite) =
-    DemoEnemy(sprite, Int32(3), DEMO_ENEMY_SPEED, 0.0f0, sprite.color)
-
-function update_enemy!(enemy::DemoEnemy, camera::Retro3D.Retro3DCamera, map::Retro3D.Retro3DMap, dt::Float32)
-    if enemy.flash_remaining > 0.0f0
-        enemy.flash_remaining = max(0.0f0, enemy.flash_remaining - dt)
-        if enemy.flash_remaining == 0.0f0 && enemy.sprite.active
-            enemy.sprite.color = enemy.base_color
-        end
-    end
-
-    enemy.sprite.active || return nothing
-    delta_x = camera.x - enemy.sprite.x
-    delta_y = camera.y - enemy.sprite.y
-    distance_squared = delta_x * delta_x + delta_y * delta_y
-    stop_distance = DEMO_ENEMY_STOP_DISTANCE
-    if distance_squared <= stop_distance * stop_distance
-        return nothing
-    end
-
-    distance = sqrt(distance_squared)
-    step = min(enemy.speed * max(dt, 0.0f0), distance - stop_distance)
-    move_x = delta_x / distance * step
-    move_y = delta_y / distance * step
-    candidate_x = enemy.sprite.x + move_x
-    if demo_can_stand(map, candidate_x, enemy.sprite.y)
-        enemy.sprite.x = candidate_x
-    end
-    candidate_y = enemy.sprite.y + move_y
-    if demo_can_stand(map, enemy.sprite.x, candidate_y)
-        enemy.sprite.y = candidate_y
-    end
-    return nothing
+    return demo_ai_can_stand(map, x, y, DEMO_COLLISION_RADIUS)
 end
 
 function fire_demo_shot!(enemy::DemoEnemy, map::Retro3D.Retro3DMap, camera::Retro3D.Retro3DCamera, sprites::Retro3D.Retro3DSpriteBuffer)
@@ -145,6 +97,7 @@ function fire_demo_shot!(enemy::DemoEnemy, map::Retro3D.Retro3DMap, camera::Retr
         enemy.sprite.color = DEMO_ENEMY_FLASH_COLOR
         if enemy.health <= 0
             enemy.sprite.active = false
+            enemy.respawn_remaining = DEMO_ENEMY_RESPAWN_SECONDS
         end
     else
         target.active = false
@@ -171,10 +124,12 @@ function update_demo_camera!(camera::Retro3D.Retro3DCamera, map::Retro3D.Retro3D
     sideways = (demo_key_down(keyboard, SDL2.SDL_SCANCODE_D) ? 1.0f0 : 0.0f0) -
                (demo_key_down(keyboard, SDL2.SDL_SCANCODE_A) ? 1.0f0 : 0.0f0)
 
+    start_x = camera.x
+    start_y = camera.y
+    sine, cosine = sincos(camera.heading)
     movement_length_squared = forward * forward + sideways * sideways
     if movement_length_squared > 0.0f0
         movement_scale = DEMO_MOVE_SPEED * delta_time / sqrt(movement_length_squared)
-        sine, cosine = sincos(camera.heading)
         delta_x = (cosine * forward - sine * sideways) * movement_scale
         delta_y = (sine * forward + cosine * sideways) * movement_scale
 
@@ -188,13 +143,24 @@ function update_demo_camera!(camera::Retro3D.Retro3DCamera, map::Retro3D.Retro3D
         end
     end
 
+    displacement_x = camera.x - start_x
+    displacement_y = camera.y - start_y
+    sample_scale = DEMO_MOVE_SPEED * delta_time
+    if sample_scale > 1.0f-6
+        strafe_sample = clamp((-sine * displacement_x + cosine * displacement_y) / sample_scale, -1.0f0, 1.0f0)
+        forward_sample = clamp((cosine * displacement_x + sine * displacement_y) / sample_scale, -1.0f0, 1.0f0)
+    else
+        strafe_sample = 0.0f0
+        forward_sample = 0.0f0
+    end
+
     turn_left = demo_key_down(keyboard, SDL2.SDL_SCANCODE_LEFT) || demo_key_down(keyboard, SDL2.SDL_SCANCODE_Q)
     turn_right = demo_key_down(keyboard, SDL2.SDL_SCANCODE_RIGHT) || demo_key_down(keyboard, SDL2.SDL_SCANCODE_E)
     turn_direction = (turn_right ? 1.0f0 : 0.0f0) - (turn_left ? 1.0f0 : 0.0f0)
     if turn_direction != 0.0f0
         Retro3D.rotate!(camera, turn_direction * DEMO_TURN_SPEED * delta_time)
     end
-    return nothing
+    return strafe_sample, forward_sample
 end
 
 function run_retro3d_demo()
@@ -234,7 +200,7 @@ function run_retro3d_demo()
         map = make_demo_map()
         camera = Retro3D.Retro3DCamera(4.5f0, 4.5f0; heading=0.0f0)
         raycaster = Retro3D.Retro3DRenderer(map, camera, DEMO_INTERNAL_WIDTH, DEMO_INTERNAL_HEIGHT; max_sprites=8)
-        enemy_sprite = Retro3D.Retro3DSprite(7.5f0, 3.5f0, 1.0f0, UInt32(0xe94f37ff))
+        enemy_sprite = Retro3D.Retro3DSprite(7.5f0, 3.5f0, 1.0f0, DEMO_ENEMY_PURSUIT_COLOR)
         enemy = DemoEnemy(enemy_sprite)
         Retro3D.add_sprite!(raycaster, enemy_sprite)
         Retro3D.add_sprite!(raycaster, Retro3D.Retro3DSprite(7.5f0, 3.1f0, 0.9f0, UInt32(0x30d5c8ff)))
@@ -274,7 +240,8 @@ function run_retro3d_demo()
             if demo_key_down(keyboard, SDL2.SDL_SCANCODE_ESCAPE)
                 break
             end
-            update_demo_camera!(camera, map, keyboard, delta_time)
+            strafe_sample, forward_sample = update_demo_camera!(camera, map, keyboard, delta_time)
+            record_enemy_telemetry!(enemy, camera, strafe_sample, forward_sample)
             update_enemy!(enemy, camera, map, delta_time)
 
             shot_cooldown = max(0.0f0, shot_cooldown - delta_time)
