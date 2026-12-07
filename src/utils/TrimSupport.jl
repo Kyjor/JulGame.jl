@@ -19,17 +19,19 @@ make InteractiveUtils a dependency.)
 """
 function direct_subtypes(T::Type)
     # The generated functions that call this run in the world of the code being compiled, which can be older than the
-    # types being looked for (a `precompile` statement that runs while a package loads). Always look in the newest.
-    return Base.invoke_in_world(typemax(UInt), find_direct_subtypes, T)
+    # types being looked for (a `precompile` statement that runs while a package loads). Look in the latest real
+    # world. `typemax(UInt)` is not a world any binding is valid in, so `names` returns nothing there.
+    return Base.invoke_in_world(Base.get_world_counter(), find_direct_subtypes, T)
 end
 
 function find_direct_subtypes(T::Type)
     found = Type[]
     visited = Set{Module}()
+    world = Base.get_world_counter()
     function visit(mod::Module)
         mod in visited && return
         push!(visited, mod)
-        for name in names(mod; all = true)
+        for name in names(mod; all = true, world = world)
             (isdefined(mod, name) && !Base.isdeprecated(mod, name)) || continue
             value = getglobal(mod, name)
             if value isa Module
