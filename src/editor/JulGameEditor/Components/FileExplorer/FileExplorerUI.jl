@@ -566,7 +566,7 @@ function show_file_preview(filepath::String, renderer, size::Float32)
                 CImGui.SetCursorPosX(CImGui.GetCursorPosX() + offset_x)
             end
             
-            CImGui.Image(texture, preview_size)
+            CImGui.Image(sdl_imgui_tex(texture), preview_size)
         else
             # Fallback icon
             CImGui.TextColored(get_file_type_color(file_type), get_file_type_icon(file_type))

@@ -5,7 +5,6 @@ module Editor
     using CImGui.CSyntax
     using CImGui.CSyntax.CStatic
     using CImGui: ImVec2, ImVec4, IM_COL32, ImS32, ImU32, ImS64, ImU64
-    using CImGui.CImGui
     using Dates
     using JulGame: Component, MainLoopModule, Math, SceneLoaderModule, SDL2, UI
     using NativeFileDialog
@@ -290,7 +289,7 @@ module Editor
                         CImGui.PushStyleColor(CImGui.ImGuiCol_MenuBarBg, (0.5, 0.1, 0.1, 1.0))
                     end
                     
-                    CImGui.igDockSpaceOverViewport(C_NULL, C_NULL, CImGui.ImGuiDockNodeFlags_PassthruCentralNode, C_NULL) # Creating the "dockspace" that covers the whole window. This allows the child windows to automatically resize.
+                    CImGui.DockSpaceOverViewport(0, C_NULL, CImGui.ImGuiDockNodeFlags_PassthruCentralNode, C_NULL) # Creating the "dockspace" that covers the whole window. This allows the child windows to automatically resize.
                     
                     ################################## RENDER HERE
                     

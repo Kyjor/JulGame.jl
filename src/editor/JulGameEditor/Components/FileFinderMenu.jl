@@ -378,7 +378,7 @@ function show_file_finder_modal(renderer)
                              border_color)
                 
                 # Add the image
-                CImGui.Image(state.preview_texture, state.preview_size)
+                CImGui.Image(sdl_imgui_tex(state.preview_texture), state.preview_size)
                 
             elseif state.is_audio && state.audio_preview != C_NULL
                 CImGui.Text("Audio File: $(selected_file)")
@@ -460,7 +460,7 @@ function show_file_item_with_preview(filename::String, filepath::String, rendere
                     CImGui.SetCursorPosX(CImGui.GetCursorPosX() + offset_x)
                 end
                 
-                CImGui.Image(texture, scaled_size)
+                CImGui.Image(sdl_imgui_tex(texture), scaled_size)
             else
                 # Fallback icon
                 CImGui.TextColored((0.6, 0.6, 0.6, 1.0), "Image")

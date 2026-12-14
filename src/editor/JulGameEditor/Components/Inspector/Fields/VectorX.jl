@@ -13,7 +13,7 @@ function show_field(structure::EditableStructure, field::Symbol, value::Union{Ma
     total_spacing = spacing * (num_components - 1)  # N-1 spaces between N components
     adjusted_width = available_width - total_spacing
 
-    CImGui.igPushMultiItemsWidths(num_components, adjusted_width * 1.3)
+    CImGui.PushMultiItemsWidths(num_components, adjusted_width * 1.3)
     
     show_field_label(field)
     for i in eachindex(fields)

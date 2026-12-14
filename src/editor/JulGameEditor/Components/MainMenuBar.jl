@@ -209,11 +209,11 @@ function show_view_menu()
         # Read-only diagnostics (useful to confirm whether SDL is reporting HiDPI)
         fb = unsafe_load(io.DisplayFramebufferScale)
         CImGui.Text("DisplayFramebufferScale: $(round(fb.x; digits=2)) x $(round(fb.y; digits=2))")
-        CImGui.Text("Window DPI scale: $(round(Float64(CImGui.igGetWindowDpiScale()); digits=2))")
+        CImGui.Text("Window DPI scale: $(round(Float64(CImGui.GetWindowDpiScale()); digits=2))")
         CImGui.Separator()
         
         if CImGui.MenuItem("Set editor scale = window DPI scale")
-            apply_editor_scale(Float32(CImGui.igGetWindowDpiScale()), style, io)
+            apply_editor_scale(Float32(CImGui.GetWindowDpiScale()), style, io)
         end
 
         CImGui.EndMenu()

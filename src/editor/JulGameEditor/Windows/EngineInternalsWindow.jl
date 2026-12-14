@@ -111,7 +111,7 @@ function _draw_selected_texture_preview(selected_texture::Base.RefValue{Ptr{SDL2
     scale = min(1.0f0, min(sx, sy))
     preview_size = ImVec2(Float32(tw) * scale, Float32(th) * scale)
     CImGui.Text("Texture: $(tw)x$(th)")
-    CImGui.Image(tex, preview_size)
+    CImGui.Image(sdl_imgui_tex(tex), preview_size)
 end
 
 function show_engine_internals_window()

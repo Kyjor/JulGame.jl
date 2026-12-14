@@ -165,7 +165,7 @@ logged; a trimmed build cannot print arbitrary exceptions, so only the message o
 end
 
 # Kept out of `log_exception` so that generated function stays small enough to be inlined into its callers.
-# FieldError arrived in Julia 1.12. The editor tests run on 1.11, where CImGui 2.3 still loads.
+# FieldError arrived in Julia 1.12.
 if isdefined(Base, :FieldError)
     _field_error_label(e::FieldError)::String = string(e.field) * " " * String(nameof(e.type))
 end

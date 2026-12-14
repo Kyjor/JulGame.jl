@@ -64,7 +64,7 @@ function show_game_window(scene_tex_id)::Tuple{ImVec2, ImVec2}
         try
             # Set tint color based on play mode
             tint_color = JulGame.IS_EDITOR_PLAY_MODE ? IM_COL32(255, 255, 255, 255) : IM_COL32(255, 255, 255, 255)
-            CImGui.AddImage(draw_list, scene_tex_id, image_p0, image_p1, ImVec2(0,0), ImVec2(1,1), tint_color)
+            CImGui.AddImage(draw_list, sdl_imgui_tex(scene_tex_id), image_p0, image_p1, ImVec2(0,0), ImVec2(1,1), tint_color)
         catch ex
              @error "Error rendering game view texture:" exception=(ex, catch_backtrace())
         end
