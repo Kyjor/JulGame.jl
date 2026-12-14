@@ -339,8 +339,7 @@ function add_script_to_entity(entity, script_name)
     @debug("Adding script: $(script_name) to: $(entity.name)")
     try
         script_path = joinpath(JulGame.BasePath, "scripts", "$(script_name).jl")
-        Base.include(JulGame.ScriptModule, script_path)
-        module_name = getfield(JulGame.ScriptModule, Symbol("$(script_name)Module"))
+        module_name = JulGame.SceneBuilderModule.reload_script_module(script_path)
         constructor = Base.invokelatest(getfield, module_name, Symbol(script_name)) 
         newScript = Base.invokelatest(constructor)
         newScript.parent = entity
@@ -355,8 +354,7 @@ end
 function reload_script(entity, script_index, script_name)
     try
         script_path = joinpath(JulGame.BasePath, "scripts", "$(script_name).jl")
-        Base.include(JulGame.ScriptModule, script_path)
-        module_name = getfield(JulGame.ScriptModule, Symbol("$(script_name)Module"))
+        module_name = JulGame.SceneBuilderModule.reload_script_module(script_path)
         constructor = Base.invokelatest(getfield, module_name, Symbol(script_name)) 
         entity.scripts[script_index] = Base.invokelatest(constructor)
         entity.scripts[script_index].parent = entity

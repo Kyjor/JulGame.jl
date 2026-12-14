@@ -238,6 +238,7 @@ module Editor
         
         # Variable to track if hot reload is enabled
         hot_reload_enabled = Ref(true)
+        reload_all_scripts = Ref(false)
         
         # Auto-load the most recent project if there is one
         if !is_test_mode && AUTO_LOAD_LAST_PROJECT
@@ -338,23 +339,7 @@ module Editor
                         show_file_explorer[] = !show_file_explorer[]
                     end
                     
-                    show_main_menu_bar(events, currentSceneMain, recent_projects)
-                    
-                    # Hot reload toggle in top right corner
-                    CImGui.SetNextWindowPos(ImVec2(unsafe_load(CImGui.GetIO().DisplaySize).x - 200, 25), CImGui.ImGuiCond_Always, ImVec2(1.0, 0.0))
-                    CImGui.SetNextWindowBgAlpha(0.7)
-                    hot_reload_window_flags = CImGui.ImGuiWindowFlags_NoDecoration | 
-                                             CImGui.ImGuiWindowFlags_AlwaysAutoResize | 
-                                             CImGui.ImGuiWindowFlags_NoSavedSettings |
-                                             CImGui.ImGuiWindowFlags_NoFocusOnAppearing |
-                                             CImGui.ImGuiWindowFlags_NoNav
-                    
-                    CImGui.Begin("HotReloadToggle", C_NULL, hot_reload_window_flags)
-                    CImGui.Checkbox("Hot Reload", hot_reload_enabled)
-                    if CImGui.IsItemHovered()
-                        CImGui.SetTooltip("Toggle automatic script reloading when files change")
-                    end
-                    CImGui.End()
+                    show_main_menu_bar(events, currentSceneMain, recent_projects, hot_reload_enabled, reload_all_scripts)
                     
                     ################################# END MAIN MENU BAR
                     if !isPackageCompiled
@@ -947,11 +932,24 @@ module Editor
                     yield()
                 end
 
-                if length(filesToReload[]) > 0 && hot_reload_enabled[]
+                reload_scripts_now = hot_reload_enabled[]
+                if reload_all_scripts[] && JulGame.BasePath != ""
+                    scripts_dir = joinpath(JulGame.BasePath, "scripts")
+                    if isdir(scripts_dir)
+                        for file in filter(endswith(".jl"), readdir(scripts_dir))
+                            push!(filesToReload[], file)
+                        end
+                    end
+                    reload_all_scripts[] = false
+                    reload_scripts_now = true
+                end
+
+                if length(filesToReload[]) > 0 && reload_scripts_now
                     for file in filesToReload[]
                         classname = split(file, ".")[begin]
+                        module_name = nothing
                         try
-                            Base.include(JulGame.ScriptModule, joinpath(JulGame.BasePath, "scripts", file))
+                            module_name = JulGame.SceneBuilderModule.reload_script_module(joinpath(JulGame.BasePath, "scripts", file))
                         catch e
                             @error "Error reloading file: $(file)"
                             @error "Error: $(e)"
@@ -968,7 +966,6 @@ module Editor
                                     if script_name == classname
                                         try 
                                             @debug("reloading script: $(script_name)")
-                                            module_name = getfield(JulGame.ScriptModule, Symbol("$(classname)Module"))
                                             constructor = Base.invokelatest(getfield, module_name, Symbol(script_name)) 
                                             new_script::constructor = Base.invokelatest(constructor)
 

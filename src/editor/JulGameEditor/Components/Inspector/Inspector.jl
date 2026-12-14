@@ -10,7 +10,8 @@ include(joinpath(@__DIR__, "TextEffects", "TextEffectsInspector.jl"))
 function show_inspector(currentSceneMain::Union{MainLoop, Nothing})
     CImGui.PushStyleVar(CImGui.ImGuiStyleVar_WindowMinSize, CImGui.ImVec2(0, 0))
     CImGui.PushStyleVar(CImGui.ImGuiStyleVar_WindowPadding, CImGui.ImVec2(0, 0))
-    CImGui.Begin("Inspector") 
+    CImGui.Begin("Inspector")
+    try
     if currentSceneMain !== nothing && currentSceneMain.selectedEntities !== nothing && length(currentSceneMain.selectedEntities) == 1
         selectedEntity = currentSceneMain.selectedEntities[1]
         display_context_menu = 0
@@ -28,17 +29,28 @@ function show_inspector(currentSceneMain::Union{MainLoop, Nothing})
         
         # # Define the popup content
         CImGui.PushStyleVar(CImGui.ImGuiStyleVar_WindowPadding, CImGui.ImVec2(5, 5))
-        if CImGui.BeginPopup(INSPECTOR_LEFT_CLICK_MENU)
-            show_entity_context_menu_inspector(selectedEntity)
-            CImGui.EndPopup()
+        try
+            if CImGui.BeginPopup(INSPECTOR_LEFT_CLICK_MENU)
+                show_entity_context_menu_inspector(selectedEntity)
+                CImGui.EndPopup()
+            end
+        finally
+            CImGui.PopStyleVar()
         end
-        
-        CImGui.PopStyleVar()
     elseif currentSceneMain !== nothing && currentSceneMain.selectedEntities !== nothing && length(currentSceneMain.selectedEntities) > 1
         CImGui.Text("Please select only one entity to inspect.")
     end
-    CImGui.PopStyleVar(2)
-    CImGui.End()
+    finally
+        CImGui.PopStyleVar(2)
+        CImGui.End()
+    end
+end
+
+# Newer CImGui builds return the column name as a C string. `replace` needs a String.
+function table_column_name(name)::String
+    name isa String && return name
+    name == C_NULL && return ""
+    return unsafe_string(name)
 end
 
 function display_inspector_header(structure::EditableStructure)
@@ -49,6 +61,7 @@ function display_inspector_header(structure::EditableStructure)
     # CImGui.SetNextItemWidth(CImGui.GetContentRegionAvail().x)
     available_width = CImGui.GetContentRegionAvail().x
     if CImGui.BeginTable("Inspector Header", 3, table_flags)#, CImGui.ImVec2(available_width, 0))
+        try
         CImGui.TableSetupColumn("Add Component",CImGui.ImGuiTableColumnFlags_WidthStretch)
         CImGui.TableSetupColumn("Duplicate",CImGui.ImGuiTableColumnFlags_WidthStretch)
         CImGui.TableSetupColumn("Delete",CImGui.ImGuiTableColumnFlags_WidthStretch)
@@ -56,8 +69,9 @@ function display_inspector_header(structure::EditableStructure)
         column_selected = [false, false, false]
         for column = 0:2
             CImGui.TableSetColumnIndex(column)
-            column_name = CImGui.TableGetColumnName(column)
+            column_name = table_column_name(CImGui.TableGetColumnName(column))
             CImGui.PushID(column)
+            try
             # CImGui.PushStyleVar(CImGui.ImGuiStyleVar_FramePadding, CImGui.ImVec2(0, 0))
             # @c CImGui.Checkbox("##checkall", &column_selected[column])
             # CImGui.PopStyleVar()
@@ -65,18 +79,24 @@ function display_inspector_header(structure::EditableStructure)
             CImGui.TableHeader(column_name)
             if CImGui.IsItemHovered()
                 CImGui.BeginTooltip()
-                CImGui.PushTextWrapPos(CImGui.GetFontSize() * 35.0)
-                CImGui.TextUnformatted(ToolTips[Symbol(replace(column_name, " " => ""))])
-                CImGui.PopTextWrapPos()
-                CImGui.EndTooltip()
+                try
+                    CImGui.PushTextWrapPos(CImGui.GetFontSize() * 35.0)
+                    CImGui.TextUnformatted(get(ToolTips, Symbol(replace(column_name, " " => "")), ""))
+                    CImGui.PopTextWrapPos()
+                finally
+                    CImGui.EndTooltip()
+                end
             end
             if CImGui.IsItemClicked()
                 display_menu = handle_column_click(column_name, structure)
             end
-            CImGui.PopID()
+            finally
+                CImGui.PopID()
+            end
         end
-               
-        CImGui.EndTable()
+        finally
+            CImGui.EndTable()
+        end
     end
 
     return display_menu

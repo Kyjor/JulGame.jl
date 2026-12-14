@@ -399,6 +399,45 @@ module SceneBuilderModule
     json_convert(::Type{Vector{T}}, value::JSONValue) where {T} = T[json_convert(T, item) for item in value]
     json_convert(::Type{T}, value::JSONValue) where {T} = error("Cannot read a scene value as " * string(T))
 
+    # `PlayerMovement.jl` defines `PlayerMovementModule`.
+    script_module_symbol(path::String) = Symbol(splitext(basename(path))[1] * "Module")
+
+    """
+        reload_script_module(path::String)
+
+    Load `path` and install its script module on `JulGame.ScriptModule`, replacing any module already bound under that name.
+
+    Including the file again reopens the existing module, and Julia will not change a struct that is already defined there
+    (fields or supertype). The file is included into a new module, then that module replaces the old binding, so script
+    changes apply without restarting the editor.
+    """
+    function reload_script_module(path::String)::Module
+        modname = script_module_symbol(path)
+        holder = Module(gensym(:julgame_script_reload))
+        Base.include(holder, path)
+        # The module binding was just created by `include`. Reading it in this world age warns on Julia 1.12+.
+        newmod = try
+            Base.invokelatest(getfield, holder, modname)::Module
+        catch
+            error("Script file " * path * " did not define module " * string(modname))
+        end
+        # Module bindings are constant. `include` will not replace one; this updates the binding in place.
+        ccall(:jl_set_const, Cvoid, (Any, Any, Any), JulGame.ScriptModule, modname, newmod)
+        JulGame.ScriptSources[path] = hash(read(path))
+        push!(JulGame.LoadedScripts, path)
+        return newmod
+    end
+
+    # Reload only when the file contents changed. Unchanged scripts keep their current type.
+    function load_script_module(path::String)::Module
+        modname = script_module_symbol(path)
+        source = hash(read(path))
+        if get(JulGame.ScriptSources, path, nothing) == source && isdefined(JulGame.ScriptModule, modname)
+            return getfield(JulGame.ScriptModule, modname)::Module
+        end
+        return reload_script_module(path)
+    end
+
     # Loads the project's scripts into JulGame.ScriptModule, so scripts can be defined without a precompiled project
     function load_project_scripts(path::String)
         project_scripts_found = false
@@ -415,18 +454,14 @@ module SceneBuilderModule
         end
 
         # Only load scripts from the scene folder when we don't already have
-        # the project's `Scripts` module available. This avoids re-including
-        # the same files (which is wasted work in dev/non-compiled runs).
+        # the project's `Scripts` module available.
         if !JulGame.IS_PACKAGE_COMPILED && !project_scripts_found
             @debug "Package not compiled, loading scripts"
             @timed_step "load all scripts" begin
             foreach(file -> try
-                if !(file in JulGame.LoadedScripts)
-                    @debug("Loading $file")
-                    Base.include(JulGame.ScriptModule, file)
-                    @debug("Finished loading $file")
-                    push!(JulGame.LoadedScripts, file)
-                end
+                @debug("Loading $file")
+                load_script_module(file)
+                @debug("Finished loading $file")
             catch e
                 JulGame.log_exception("Error including $file", e)
                 end, filter(contains(r".jl$"), readdir(joinpath(path, "scripts"); join=true)))

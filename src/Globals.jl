@@ -29,3 +29,5 @@ RENDER_FUNCTIONS::Vector{RenderFunction} = RenderFunction[]
 ProjectModule::String = ""
 ScriptModule::Module = Module(:Scripts)
 LoadedScripts::Set{String} = Set{String}()
+# Content hash of each script file last installed into ScriptModule. Scene loads skip a file when this still matches.
+ScriptSources::Dict{String, UInt64} = Dict{String, UInt64}()

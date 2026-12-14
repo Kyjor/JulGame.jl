@@ -21,7 +21,7 @@ Create a fullscreen menu bar and populate it.
 # Arguments
 - `events`: An array of event functions. These are callbacks that are triggered when the user selects a menu item.
 """
-function show_main_menu_bar(events, main, recent_paths::Vector)
+function show_main_menu_bar(events, main, recent_paths::Vector, hot_reload_enabled, reload_all_scripts)
     if CImGui.BeginMainMenuBar()
         @cstatic buf="File"*"\0"^128 begin
             if CImGui.BeginMenu(buf)
@@ -40,6 +40,13 @@ function show_main_menu_bar(events, main, recent_paths::Vector)
         @cstatic buf="Tools"*"\0"^128 begin
             if CImGui.BeginMenu(buf)
                 show_tools_menu(events)
+                CImGui.EndMenu()
+            end
+        end
+
+        @cstatic buf="Scripts"*"\0"^128 begin
+            if CImGui.BeginMenu(buf)
+                show_scripts_menu(hot_reload_enabled, reload_all_scripts)
                 CImGui.EndMenu()
             end
         end
@@ -133,6 +140,22 @@ function show_scene_menu(events)
         end
         CImGui.EndMenu()
     end 
+end
+
+function show_scripts_menu(hot_reload_enabled, reload_all_scripts)
+    if CImGui.MenuItem("Hot Reload", "", hot_reload_enabled[])
+        hot_reload_enabled[] = !hot_reload_enabled[]
+    end
+    if CImGui.IsItemHovered()
+        CImGui.SetTooltip("Reload scripts when their files change")
+    end
+
+    if CImGui.MenuItem("Reload Scripts", "")
+        reload_all_scripts[] = true
+    end
+    if CImGui.IsItemHovered()
+        CImGui.SetTooltip("Reload every script in the project's scripts folder")
+    end
 end
 
 function show_tools_menu(events)
