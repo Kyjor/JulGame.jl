@@ -226,33 +226,6 @@ function ImGui_ImplSDLRenderer2_RenderDrawData(draw_data)
     end
 end
 
-function ImGui_ImplSDLRenderer2_CreateFontsTexture(bd::Ptr{ImGui_ImplSDLRenderer2_Data})::Bool
-    io = CImGui.GetIO()
-    bd = ImGui_ImplSDLRenderer2_GetBackendData()
-
-    # Build texture atlas
-    pixels, width, height = io.Fonts.GetTexDataAsRGBA32()  # Load as RGBA 32-bit (75% of the memory is wasted, but default font is so small) because it is more likely to be compatible with user's existing shaders. If your ImTextureId represent a higher-level concept than just a GL texture id, consider calling GetTexDataAsAlpha8() instead to save on GPU memory.
-
-    # Upload texture to graphics system
-    # (Bilinear sampling is required by default. Set 'io.Fonts.Flags |= ImFontAtlasFlags_NoBakedLines' or 'style.AntiAliasedLinesUseTex = false' to allow point/nearest sampling)
-    bd.FontTexture = SDL2.SDL_CreateTexture(bd.SDLRenderer, SDL2.SDL_PIXELFORMAT_ABGR8888, SDL2.SDL_TEXTUREACCESS_STATIC, width, height)
-    if bd.FontTexture == C_NULL
-        error_msg = unsafe_string(SDL2.SDL_GetError())
-        println("error creating font texture: ", error_msg)
-        println("  renderer: ", bd.SDLRenderer)
-        println("  width: ", width, " height: ", height)
-        return false
-    end
-    SDL2.SDL_UpdateTexture(bd.FontTexture, C_NULL, pixels, 4 * width)
-    SDL2.SDL_SetTextureBlendMode(bd.FontTexture, SDL2.SDL_BLENDMODE_BLEND)
-    SDL2.SDL_SetTextureScaleMode(bd.FontTexture, SDL2.SDL_ScaleModeLinear)
-
-    # Store our identifier
-    io.Fonts.SetTexID(unsafe_convert(ImTextureID, pointer_from_objref(bd.FontTexture)))
-
-    return true
-end
-
 function ImGui_ImplSDLRenderer2_CreateFontsTexture(bd::Ptr{ImGui_ImplSDLRenderer2_Data})
     io = CImGui.GetIO()
     # Build texture atlas

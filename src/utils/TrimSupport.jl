@@ -165,7 +165,10 @@ logged; a trimmed build cannot print arbitrary exceptions, so only the message o
 end
 
 # Kept out of `log_exception` so that generated function stays small enough to be inlined into its callers.
-_field_error_label(e::FieldError)::String = string(e.field) * " " * String(nameof(e.type))
+# FieldError arrived in Julia 1.12. The editor tests run on 1.11, where CImGui 2.3 still loads.
+if isdefined(Base, :FieldError)
+    _field_error_label(e::FieldError)::String = string(e.field) * " " * String(nameof(e.type))
+end
 _method_error_label(e::MethodError)::String = String(nameof(typeof(e.f)))
 
 function print_exception_message(context::String, @nospecialize(e))
@@ -187,8 +190,8 @@ function print_exception_message(context::String, @nospecialize(e))
         "UndefRefError"
     elseif e isa DivideError
         "DivideError"
-    elseif e isa FieldError
-        "FieldError " * _field_error_label(e::FieldError)
+    elseif isdefined(Base, :FieldError) && e isa getfield(Base, :FieldError)
+        "FieldError " * _field_error_label(e)
     elseif e isa UndefKeywordError
         "UndefKeywordError " * string(e.var)
     elseif e isa UndefVarError

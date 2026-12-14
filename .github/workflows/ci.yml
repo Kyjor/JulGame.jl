@@ -80,6 +80,15 @@ jobs:
       - uses: julia-actions/cache@v2
       - uses: julia-actions/julia-buildpkg@v1
       - uses: julia-actions/julia-runtest@v1
+      - uses: julia-actions/julia-processcoverage@v1
+      # CImGui 2.3 pulls CImGuiPack_jll 0.3, which ships no Julia 1.13 library,
+      # so `libcimgui` never loads. Editor tests stay on 1.11, where it does.
+      - name: Setup Julia 1.11 for the editor
+        if: matrix.version != 'nightly'
+        uses: julia-actions/setup-julia@v1
+        with:
+          version: '1.11'
+          arch: ${{ matrix.arch }}
       - name: Test Editor Package
         if: matrix.version != 'nightly'
         working-directory: ./src/editor/JulGameEditor
@@ -89,7 +98,6 @@ jobs:
             export DISPLAY=:99
           fi
           julia -e 'using Pkg; Pkg.activate("."); Pkg.instantiate(); Pkg.test();'
-      - uses: julia-actions/julia-processcoverage@v1
       - uses: codecov/codecov-action@v4-beta
         env:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}   

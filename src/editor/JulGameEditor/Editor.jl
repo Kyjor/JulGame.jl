@@ -20,7 +20,8 @@ module Editor
     include(joinpath(@__DIR__, "Constants.jl"))
     include(joinpath("..","..","utils","Macros.jl"))
 
-    include.(filter(contains(r".jl$"), readdir(joinpath(@__DIR__, "ImGuiSDLBackend"); join=true)))
+    # structs.jl is included by imgui_impl_sdl2.jl. Including it again redefines offsetof.
+    include.(filter(f -> endswith(f, ".jl") && !endswith(f, "structs.jl"), readdir(joinpath(@__DIR__, "ImGuiSDLBackend"); join=true)))
     
     # Components includes (contains the ConfirmationModal used for all confirmation dialogs)
     include.(filter(contains(r".jl$"), readdir(joinpath(@__DIR__, "Components"); join=true)))
