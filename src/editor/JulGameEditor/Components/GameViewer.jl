@@ -78,8 +78,7 @@ function show_game_window(scene_tex_id)::Tuple{ImVec2, ImVec2}
                          ImVec2(canvas_p0.x - border_thickness, canvas_p0.y - border_thickness), 
                          ImVec2(canvas_p0.x + canvas_sz.x + border_thickness, canvas_p0.y + canvas_sz.y + border_thickness), 
                          IM_COL32(255, 50, 50, 255), 
-                         0.0,  # rounding 
-                         0,    # flags
+                         0.0,
                          border_thickness)
         end
     else

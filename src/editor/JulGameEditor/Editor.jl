@@ -19,29 +19,46 @@ module Editor
     include(joinpath(@__DIR__, "Constants.jl"))
     include(joinpath("..","..","utils","Macros.jl"))
 
-    # structs.jl is included by imgui_impl_sdl2.jl. Including it again redefines offsetof.
-    include.(filter(f -> endswith(f, ".jl") && !endswith(f, "structs.jl"), readdir(joinpath(@__DIR__, "ImGuiSDLBackend"); join=true)))
-    
-    # Components includes (contains the ConfirmationModal used for all confirmation dialogs)
-    include.(filter(contains(r".jl$"), readdir(joinpath(@__DIR__, "Components"); join=true)))
-    include(joinpath(@__DIR__, "Components", "Inspector", "Inspector.jl"))
+    # structs.jl is included by imgui_impl_sdl2.jl.
+    include(joinpath(@__DIR__, "ImGuiSDLBackend", "imgui_impl_sdl2.jl"))
+    include(joinpath(@__DIR__, "ImGuiSDLBackend", "imgui_impl_sdlrenderer2.jl"))
+
+    # Each file below is included once. Nested files must not include these again.
+    include(joinpath(@__DIR__, "Components", "ConfirmationModal.jl"))
+    include(joinpath(@__DIR__, "Components", "ComponentInputs.jl"))
+    include(joinpath(@__DIR__, "Components", "TextInputs.jl"))
+    include(joinpath(@__DIR__, "Components", "01_ManipulationArrows.jl"))
+    include(joinpath(@__DIR__, "Components", "02_EntityManipulation.jl"))
+    include(joinpath(@__DIR__, "Components", "EntityContextMenu.jl"))
+    include(joinpath(@__DIR__, "Components", "MainMenuBar.jl"))
+    include(joinpath(@__DIR__, "Components", "NewSceneDialog.jl"))
+    include(joinpath(@__DIR__, "Components", "GameViewer.jl"))
+    include(joinpath(@__DIR__, "Components", "SceneViewer.jl"))
+    include(joinpath(@__DIR__, "Components", "SpriteViewer.jl"))
     include(joinpath(@__DIR__, "Components", "Hierarchy", "Hierarchy.jl"))
+    include(joinpath(@__DIR__, "Components", "Inspector", "Inspector.jl"))
     include(joinpath(@__DIR__, "Components", "ImportFile", "ImportFile.jl"))
-    
-    # Include FileExplorer components
+    include(joinpath(@__DIR__, "Components", "FileExplorer", "FileExplorer.jl"))
+    include(joinpath(@__DIR__, "Components", "FileExplorer", "DragDropIntegration.jl"))
+    include(joinpath(@__DIR__, "Components", "FileExplorer", "BatchOperations.jl"))
+    include(joinpath(@__DIR__, "Components", "FileExplorer", "AssetMetadata.jl"))
+    include(joinpath(@__DIR__, "Components", "FileExplorer", "FavoritesAndHistory.jl"))
     include(joinpath(@__DIR__, "Components", "FileExplorer", "FileExplorerIntegration.jl"))
     include(joinpath(@__DIR__, "Components", "FileExplorer", "FileExplorerUI.jl"))
-    
-    # Include FileFinderMenu
     include(joinpath(@__DIR__, "Components", "FileFinderMenu.jl"))
-    
     include(joinpath(@__DIR__, "Components", "SharedDialogs", "SharedDialogs.jl"))
-    
-    include.(filter(contains(r".jl$"), readdir(joinpath(@__DIR__, "Utils"); join=true)))
-    include.(filter(contains(r".jl$"), readdir(joinpath(@__DIR__, "Windows"); join=true)))
-    
-    # Include editor scripts
-    include.(filter(contains(r".jl$"), readdir(joinpath(@__DIR__, "EditorScripts"); join=true)))
+
+    include(joinpath(@__DIR__, "Utils", "FileContents.jl"))
+    include(joinpath(@__DIR__, "Utils", "Utils.jl"))
+    include(joinpath(@__DIR__, "Utils", "SceneUtils.jl"))
+    include(joinpath(@__DIR__, "Utils", "EditorUtils.jl"))
+
+    # CodeEditorWindow.jl is included by CodeEditorModule, into that module.
+    include(joinpath(@__DIR__, "Windows", "DebugWindow.jl"))
+    include(joinpath(@__DIR__, "Windows", "EngineInternalsWindow.jl"))
+    include(joinpath(@__DIR__, "Windows", "GameControls.jl"))
+
+    include(joinpath(@__DIR__, "EditorScripts", "CodeEditorModule.jl"))
     
     if get(ENV, "PRECOMPILE", "false") == "true"
         include("src/additional_precompile.jl")
@@ -1015,7 +1032,12 @@ module Editor
             @error "Error in renderloop!" exception=e
             Base.show_backtrace(stderr, catch_backtrace())
         finally
-            #TODO: fix these: ImGui_ImplSDLRenderer2_Shutdown();
+            try
+                ImGui_ImplSDLRenderer2_Shutdown()
+                ImGui_ImplSDL2_Shutdown()
+            catch e
+                @error "Error during ImGui shutdown: $e"
+            end
 
             # Cleanup file explorer system
             try

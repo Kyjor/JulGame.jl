@@ -6,13 +6,6 @@ Handles initialization, cleanup, and integration with the existing editor workfl
 This file ensures all components work together seamlessly with ImportFile.jl patterns.
 """
 
-# Load all FileExplorer components in the correct order
-include("FileExplorer.jl")
-include("DragDropIntegration.jl")  # Load this early so UI can use it
-include("BatchOperations.jl")
-include("AssetMetadata.jl")
-include("FavoritesAndHistory.jl")
-
 """
     initialize_file_explorer_system()
 

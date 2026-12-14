@@ -55,7 +55,7 @@ module CameraModule
     end
 
     function update(this::Camera)
-        if !JulGame.IS_EDITOR && JulGame.WindowManagerModule.get_logical_size().x != this.size.x || JulGame.WindowManagerModule.get_logical_size().y != this.size.y
+        if !JulGame.IS_EDITOR && (JulGame.WindowManagerModule.get_logical_size().x != this.size.x || JulGame.WindowManagerModule.get_logical_size().y != this.size.y)
             JulGame.WindowManagerModule.set_logical_size(this.size.x, this.size.y)
             @debug "Logical size changed to $(this.size)"
         end

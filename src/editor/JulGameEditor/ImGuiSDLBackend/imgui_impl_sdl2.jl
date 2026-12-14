@@ -216,6 +216,32 @@ function ImGui_ImplSDL2_Init(window::Ptr{SDL2.SDL_Window}, renderer::Ptr{SDL2.SD
     return true
 end
 
+function ImGui_ImplSDL2_Shutdown()
+    bd = ImGui_ImplSDL2_GetBackendData()
+    bd == C_NULL && return
+    io = CImGui.GetIO()
+
+    CImGui.DestroyPlatformWindows()
+
+    for cursor in bd.MouseCursors
+        cursor != C_NULL && SDL2.SDL_FreeCursor(cursor)
+    end
+    bd.ClipboardTextData != C_NULL && Libc.free(bd.ClipboardTextData)
+    bd.MouseLastCursor != C_NULL && Libc.free(bd.MouseLastCursor)
+
+    main_viewport = CImGui.GetMainViewport()
+    if main_viewport.PlatformHandle != C_NULL
+        Libc.free(main_viewport.PlatformHandle)
+        main_viewport.PlatformHandle = C_NULL
+    end
+
+    io.BackendPlatformName = C_NULL
+    io.BackendPlatformUserData = C_NULL
+    io.BackendFlags = unsafe_load(io.BackendFlags) & ~(CImGui.ImGuiBackendFlags_HasMouseCursors | CImGui.ImGuiBackendFlags_HasSetMousePos)
+    CImGui.ImGuiPlatformIO_ClearPlatformHandlers(CImGui.GetPlatformIO())
+    Libc.free(bd)
+end
+
 # // Backend data stored in io.BackendPlatformUserData to allow support for multiple Dear ImGui contexts
 # // It is STRONGLY preferred that you use docking branch with multi-viewports (== single Dear ImGui context + multiple windows) instead of multiple Dear ImGui contexts.
 # // FIXME: multi-context support is not well tested and probably dysfunctional in this backend.

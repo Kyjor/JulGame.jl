@@ -12,9 +12,6 @@ using CImGui.CSyntax.CStatic
 using CImGui: ImVec2, ImVec4, IM_COL32
 using JulGame: SDL2
 
-include("FileExplorer.jl")
-include("DragDropIntegration.jl")
-
 """
     show_file_explorer_window(show_file_explorer::Ref{Bool}, renderer)
 

@@ -13,8 +13,6 @@ using CImGui.CSyntax.CStatic
 using CImGui: ImVec2, ImVec4, IM_COL32
 using JulGame: SDL2
 
-include("FileExplorer.jl")
-
 """
     Drag-and-drop payload types
 """
@@ -329,7 +327,7 @@ function show_drop_target_highlight(target_name::String, accepted_types::Vector{
         
         # Draw highlight border
         highlight_color = IM_COL32(100, 200, 255, 100)
-        CImGui.AddRect(draw_list, item_min, item_max, highlight_color, 4.0, 0, 2.0)
+        CImGui.AddRect(draw_list, item_min, item_max, highlight_color, 4.0, 2.0)
         
         # Show tooltip with accepted file types
         if !isempty(accepted_types)

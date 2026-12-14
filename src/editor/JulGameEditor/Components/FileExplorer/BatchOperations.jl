@@ -11,8 +11,6 @@ using CImGui.CSyntax
 using CImGui.CSyntax.CStatic
 using CImGui: ImVec2, ImVec4, IM_COL32
 
-include("FileExplorer.jl")
-
 """
     Batch operation types and structures
 """

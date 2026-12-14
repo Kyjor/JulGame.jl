@@ -1,5 +1,4 @@
 module JulGameEditor
-    # The editor includes several files twice. Julia refuses to precompile a module that overwrites methods.
     __precompile__(false)
 
     include("../Editor.jl")

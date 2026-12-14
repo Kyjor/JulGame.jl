@@ -20,8 +20,8 @@ JulGame = {path = "../../.."}
 SimpleDirectMediaLayer = {url = "https://github.com/Kyjor/SimpleDirectMediaLayer.jl"}
 
 [compat]
-# 9.1.2 and 10 require CEnum 0.5. SimpleDirectMediaLayer 0.5 only allows CEnum 0.4.
-CImGui = "9.0"
+# 9.1 changed AddRect's argument order. 9.1.2 and 10 require CEnum 0.5, and SimpleDirectMediaLayer 0.5 only allows CEnum 0.4.
+CImGui = "~9.1.1"
 FileWatching = "1.11.0"
 JSON3 = "1"
 Printf = "1"
