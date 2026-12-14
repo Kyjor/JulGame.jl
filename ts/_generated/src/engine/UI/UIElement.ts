@@ -55,13 +55,31 @@ export function UI_align_to_anchor(self: {
         } else if (isUiElementParent && parent.size != null && parent.position != null) {
             size = parent.size
             parent_pos = parent.position
-        } else if ("size" in parent && "position" in parent && parent.lastRenderedScreenPosition == null) {
+        } else if (
+            parent.size != null &&
+            parent.position != null &&
+            typeof parent.size.x === "number" &&
+            typeof parent.position.x === "number" &&
+            parent.lastRenderedScreenPosition == null
+        ) {
             size = parent.size
             parent_pos = parent.position
         } else {
             console.debug(`No last rendered screen size or position found for parent of ${self.name}`)
             return
         }
+    }
+
+    if (
+        size == null ||
+        parent_pos == null ||
+        self.size == null ||
+        self.anchorOffset == null ||
+        typeof size.x !== "number" ||
+        typeof self.size.x !== "number" ||
+        typeof self.anchorOffset.x !== "number"
+    ) {
+        return
     }
 
     if (self.anchor.current_state == "center") {

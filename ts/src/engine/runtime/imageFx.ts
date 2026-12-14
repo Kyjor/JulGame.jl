@@ -3,6 +3,7 @@
  * Mutates a private SDL texture per sprite; shared TEXTURE_CACHE path stays untouched.
  */
 import { servedAssetRel } from "./memfsImage";
+import { shippedName } from "./shippedAssets";
 
 type SpriteLike = {
     imagePath?: string;
@@ -25,7 +26,9 @@ function assetUrl(imagePath: string): string | null {
         (globalThis as { JulGame?: { memfsAssetBaseUrl?: string } }).JulGame?.memfsAssetBaseUrl ?? "",
     ).replace(/\/$/, "");
     if (!base || !imagePath) return null;
-    return new URL(`assets/images/${servedAssetRel(imagePath)}`, `${base}/`).href;
+    const shipped = shippedName("images", servedAssetRel(imagePath));
+    if (!shipped) return null;
+    return new URL(`assets/images/${shipped}`, `${base}/`).href;
 }
 
 function ensureOriginalImage(imagePath: string): HTMLImageElement | null {

@@ -186,8 +186,13 @@ function applyImageOpts(el: UiImageElement, opts: ImmediateOpts, path?: string):
     }
     if (opts.crop !== undefined) {
         const c = opts.crop;
-        const hasCrop = !(c.x === 0 && c.y === 0 && c.z === 0 && c.t === 0);
-        el.sourceCrop = hasCrop ? { x: c.x, y: c.y, w: c.z, h: c.t } : null;
+        // Callers pass null for a tile that fills the source, which means no crop.
+        if (c == null) {
+            el.sourceCrop = null;
+        } else {
+            const hasCrop = !(c.x === 0 && c.y === 0 && c.z === 0 && c.t === 0);
+            el.sourceCrop = hasCrop ? { x: c.x, y: c.y, w: c.z, h: c.t } : null;
+        }
     }
     if (opts.color !== undefined) el.color = parseColor(opts.color, el.color);
     if (opts.layer !== undefined) el.layer = opts.layer;
@@ -576,11 +581,12 @@ function immediateButton(
 
     const label = opts.text ?? "";
     if (label.length > 0) {
+        // The button image is drawn at layer+1. The label has to sit above it.
         immediateText(`${id}_label`, label, {
             fontSize: opts.fontSize ?? 24,
             anchor: "center",
             color: [255, 255, 255, 255],
-            layer: opts.layer ?? 0,
+            layer: (opts.layer ?? 0) + 2,
             parent: button,
             isActive: opts.isActive,
             persistentBetweenScenes: opts.persistentBetweenScenes,

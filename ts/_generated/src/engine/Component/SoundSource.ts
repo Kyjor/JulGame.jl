@@ -100,9 +100,26 @@ import { clamp, haskey, joinpath, mixVolume, pointer, unsafe_string } from "../.
         self.path = soundPath
     }
 
+    const LOADED_SOUND_CACHE: Record<string, number> = {}
+
+    function soundCacheKey(soundPath: string, isMusic: boolean): string {
+        return (isMusic ? "m:" : "w:") + soundPath
+    }
+
+    function rememberLoadedSound(soundPath: string, isMusic: boolean, chunk: unknown): unknown {
+        if (typeof chunk === "number" && chunk !== 0) {
+            LOADED_SOUND_CACHE[soundCacheKey(soundPath, isMusic)] = chunk
+        }
+        return chunk
+    }
+
     function load_sound_sdl(soundPath: string, isMusic: boolean) {
         if (!(globalThis as any).__julgameAudioOpen) {
             return null
+        }
+        const cached = LOADED_SOUND_CACHE[soundCacheKey(soundPath, isMusic)]
+        if (typeof cached === "number" && cached !== 0) {
+            return cached
         }
         console.debug(`load_sound_sdl: Loading sound from ${soundPath}, isMusic: ${isMusic}`)
         if (haskey((globalThis as any).JulGame.AUDIO_CACHE, get_comma_separated_path(soundPath))) {
@@ -111,13 +128,13 @@ import { clamp, haskey, joinpath, mixVolume, pointer, unsafe_string } from "../.
             if (rw != null) {
                 console.debug("loading sound from cache")
                 console.debug("comma separated path: ", get_comma_separated_path(soundPath))
-                return isMusic ? (globalThis as any).JulGameSdl.glue_Mix_LoadMUS_RW(rw, 1) : (globalThis as any).JulGameSdl.glue_Mix_LoadWAV_RW(rw, 1)
+                return rememberLoadedSound(soundPath, isMusic, isMusic ? (globalThis as any).JulGameSdl.glue_Mix_LoadMUS_RW(rw, 1) : (globalThis as any).JulGameSdl.glue_Mix_LoadWAV_RW(rw, 1))
             }
         }
         console.debug(`load_sound_sdl: Loading sound from disk, there are ${(globalThis as any).JulGame.AUDIO_CACHE.length} sounds in cache`)
 
         let fullPath = joinpath((globalThis as any).JulGame.BasePath, "assets", "sounds", soundPath)
-        return isMusic ? (globalThis as any).JulGameSdl.glue_Mix_LoadMUS(fullPath) : (globalThis as any).JulGameSdl.glue_Mix_LoadWAV(fullPath)
+        return rememberLoadedSound(soundPath, isMusic, isMusic ? (globalThis as any).JulGameSdl.glue_Mix_LoadMUS(fullPath) : (globalThis as any).JulGameSdl.glue_Mix_LoadWAV(fullPath))
     }
 
     function get_comma_separated_path(path: string) {
@@ -134,6 +151,11 @@ import { clamp, haskey, joinpath, mixVolume, pointer, unsafe_string } from "../.
 
     function Component_unload_sound(self: InternalSoundSource) {
         console.debug(`unload_sound: Unloading sound from ${self.path}, isMusic: ${self.isMusic}`)
+        const cached = LOADED_SOUND_CACHE[soundCacheKey(self.path, self.isMusic)]
+        if (cached != null && cached === self.sound) {
+            self.sound = null
+            return
+        }
         if (self.isMusic) {
             (globalThis as any).JulGameSdl.glue_Mix_FreeMusic(self.sound)
         } else {

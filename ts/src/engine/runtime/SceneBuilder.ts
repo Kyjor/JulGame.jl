@@ -11,6 +11,8 @@ import { Transform } from "../../../_generated/src/engine/Component/Transform";
 import type { Scene } from "../../../_generated/src/engine/Scene";
 import { attachDefaultCamera } from "./julGameBootstrap";
 import { flushPendingImageFetches, servedAssetRel } from "./memfsImage";
+import { loadShippedAssetManifest, shippedName } from "./shippedAssets";
+import { chargeMainThreadBudget, mainThreadBudgetAvailable, resetMainThreadBudget, yieldMainThread } from "./mainThreadBudget";
 import { invalidateTextureCachesForImagePath } from "./textureCache";
 import type { JulGameSdlApi } from "../../platform/sdl-wasm/SDLBridge";
 import { commaSeparatedAssetPath, normalizeAssetPath, resolveSpritePixelsPerUnit } from "./projectConfig";
@@ -153,7 +155,15 @@ function writeMemfsFile(fs: NonNullable<EmMod["FS"]>, memPath: string, data: Uin
     if (slash > 0) {
         fs.mkdirTree(memPath.slice(0, slash));
     }
+    const started = performance.now();
     fs.writeFile(memPath, data);
+    chargeMainThreadBudget(performance.now() - started);
+}
+
+async function yieldIfMainThreadBusy(): Promise<void> {
+    if (!mainThreadBudgetAvailable()) {
+        await yieldMainThread();
+    }
 }
 
 function memfsPathExists(fs: NonNullable<EmMod["FS"]>, memPath: string): boolean {
@@ -216,19 +226,14 @@ async function fetchAssetBytes(url: string): Promise<Uint8Array> {
     return new Uint8Array(await res.arrayBuffer());
 }
 
-/** Opaque PNGs may be shipped as JPG after web compress; retry `.jpg` when `.png` 404s. */
+/** Opaque PNGs may be shipped as JPG. Ask the manifest which name exists before fetching. */
 async function fetchImageAssetBytes(base: string, requestedRel: string): Promise<Uint8Array> {
     const rel = servedAssetRel(requestedRel);
-    const url = `${base}/assets/images/${rel}`;
-    try {
-        return await fetchAssetBytes(url);
-    } catch (err) {
-        if (!/\.png$/i.test(rel)) {
-            throw err;
-        }
-        const jpgRel = rel.replace(/\.png$/i, ".jpg");
-        return await fetchAssetBytes(`${base}/assets/images/${jpgRel}`);
+    const shipped = shippedName("images", rel);
+    if (!shipped) {
+        throw new Error("not shipped");
     }
+    return await fetchAssetBytes(`${base}/assets/images/${shipped}`);
 }
 
 export type SceneJson = {
@@ -435,6 +440,27 @@ export function scheduleBackgroundAssetsToMemfs(
     void syncAssetsToMemfs(emscriptenModule, new Set(paths), new Set(), new Set(), memfsAssetBaseUrl);
 }
 
+/** Fetch a scene's images, sounds, and fonts into MEMFS. Safe to call again; files already present are skipped. */
+export async function ensureSceneAssetsInMemfs(
+    emscriptenModule: EmMod,
+    json: SceneJson,
+    sceneFileName: string,
+    memfsAssetBaseUrl: string,
+): Promise<string[]> {
+    const collected = collectSceneAssetPaths(json, sceneFileName);
+    for (const path of collectDeferredImagePaths(json, sceneFileName)) {
+        collected.imagePaths.add(path);
+    }
+    await syncAssetsToMemfs(
+        emscriptenModule,
+        collected.imagePaths,
+        collected.soundPaths,
+        collected.fontPaths,
+        memfsAssetBaseUrl,
+    );
+    return [...collected.imagePaths];
+}
+
 async function syncAssetsToMemfs(
     emscriptenModule: EmMod,
     imagePaths: Set<string>,
@@ -448,6 +474,7 @@ async function syncAssetsToMemfs(
         return;
     }
     const base = memfsAssetBaseUrl.replace(/\/$/, "");
+    await loadShippedAssetManifest(base);
     const loadStarted = performance.now();
 
     if (imagePaths.size > 0) {
@@ -471,6 +498,7 @@ async function syncAssetsToMemfs(
             try {
                 const data = await fetchImageAssetBytes(base, rel);
                 writeMemfsFile(fs, memPath, data);
+                await yieldIfMainThreadBusy();
                 const api = sdlApi();
                 if (api && hadPlaceholder) {
                     invalidateTextureCachesForImagePath(rel, api);
@@ -488,19 +516,23 @@ async function syncAssetsToMemfs(
                 return;
             }
             const resolved = servedAssetRel(resolveSoundRel(rel));
-            const url = new URL(`assets/sounds/${resolved}`, `${base}/`).href;
+            const shipped = shippedName("sounds", resolved);
+            if (!shipped) {
+                return;
+            }
+            const url = new URL(`assets/sounds/${shipped}`, `${base}/`).href;
             try {
-                let data: Uint8Array;
-                try {
-                    data = await fetchAssetBytes(url);
-                } catch (err) {
-                    // Web bundles ship sound effects as Vorbis under the .ogg name.
-                    // SDL_mixer sniffs the bytes, so they are stored at the .wav path the game requests.
-                    if (!/\.wav$/i.test(resolved)) throw err;
-                    const oggRel = resolved.replace(/\.wav$/i, ".ogg");
-                    data = await fetchAssetBytes(new URL(`assets/sounds/${oggRel}`, `${base}/`).href);
-                }
+                const data = await fetchAssetBytes(url);
                 writeMemfsFile(fs, memPath, data);
+                // Callers ask for either the name in the scene/script list or the latest
+                // shipped version (`music-chivalrousbravery-0000` vs `-0003`). Keep both.
+                if (resolved !== rel) {
+                    const resolvedMem = `/game/assets/sounds/${resolved}`;
+                    if (resolvedMem !== memPath && !memfsPathExists(fs, resolvedMem)) {
+                        writeMemfsFile(fs, resolvedMem, data);
+                    }
+                }
+                await yieldIfMainThreadBusy();
                 console.debug(`SceneBuilder: synced sound ${rel} (${data.byteLength} bytes)`);
             } catch (e) {
                 console.warn(`SceneBuilder: missing sound asset: ${url}`, e);
@@ -521,6 +553,7 @@ async function syncAssetsToMemfs(
                     jg.FONT_CACHE[commaSeparatedAssetPath(rel)] = data;
                 }
                 writeMemfsFile(fs, memPath, data);
+                await yieldIfMainThreadBusy();
                 console.debug(`SceneBuilder: synced font ${rel} (${data.byteLength} bytes)`);
             } catch (e) {
                 console.warn(`SceneBuilder: missing font asset: ${url}`, e);
@@ -674,6 +707,7 @@ export async function applyStrippedSceneData(
     }
     await syncAssetsToMemfs(emscriptenModule, imagePaths, soundPaths, fontPaths, opts.memfsAssetBaseUrl);
     flushPendingImageFetches();
+    resetMainThreadBudget();
 
     scene.entities = [];
     scene.uiElements = [];
@@ -706,7 +740,7 @@ export async function applyStrippedSceneData(
     if (opts.loadScripts !== false) {
         instantiateScripts(scene.entities);
         if (!opts.deferScriptInitialize) {
-            initializeAllScripts(scene.entities);
+            await initializeAllScripts(scene.entities);
         }
     }
 
@@ -784,6 +818,7 @@ export async function mergeStrippedSceneData(
     }
     await syncAssetsToMemfs(emscriptenModule, imagePaths, soundPaths, fontPaths, opts.memfsAssetBaseUrl);
     flushPendingImageFetches();
+    resetMainThreadBudget();
 
     const existingEntityIds = new Set(scene.entities.map((e) => String((e as Entity).id)));
     const existingUiIds = new Set(scene.uiElements.map((u) => String((u as SceneTextBox).id)));
@@ -795,6 +830,9 @@ export async function mergeStrippedSceneData(
         const entity = buildEntityFromJson(ent, scene);
         if (entity) {
             scene.entities.push(entity);
+        }
+        if (!mainThreadBudgetAvailable()) {
+            await yieldMainThread();
         }
     }
 

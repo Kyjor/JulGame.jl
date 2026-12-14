@@ -2,6 +2,7 @@ import "../../engine/core/globalConstants";
 import type { Platform } from "../../engine/platform/Platform";
 import type { RenderCommand } from "../../engine/rendering/RenderCommands";
 import { bootstrapJulGameSdl } from "../../engine/runtime/julGameBootstrap";
+import { resetMainThreadBudget } from "../../engine/runtime/mainThreadBudget";
 import { installStrippedSceneRuntime, tickSceneChange } from "../../engine/runtime/sceneChange";
 import { initializeAllScripts } from "../../engine/runtime/scriptLoader";
 import { loadStrippedScene } from "../../engine/runtime/SceneBuilder";
@@ -130,6 +131,7 @@ export class SDLPlatform implements Platform {
         let frameErrors = 0;
 
         const tick = (): void => {
+            resetMainThreadBudget();
             if (isConsoleErrorBudgetExceeded()) {
                 this.setStatus("Stopped — console.error budget exceeded");
                 return;

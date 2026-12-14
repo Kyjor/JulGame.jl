@@ -1,5 +1,6 @@
 import type { JulGameSdlApi } from "../../../../src/platform/sdl-wasm/SDLBridge";
 import { scheduleImageFetch } from "../../../../src/engine/runtime/memfsImage";
+import { chargeMainThreadBudget, mainThreadBudgetAvailable } from "../../../../src/engine/runtime/mainThreadBudget";
 import { normalizeAssetPath } from "../../../../src/engine/runtime/projectConfig";
 import type { UiProfiledElement } from "../../../../src/engine/runtime/uiDrawProfile";
 import { UI_align_to_anchor } from "./UIElement";
@@ -84,7 +85,12 @@ export function loadUiTextureFromPath(api: JulGameSdlApi, imagePath: string): nu
         return cached;
     }
     const fullPath = "/game/assets/images/" + imagePath;
+    if (!mainThreadBudgetAvailable()) {
+        return null;
+    }
+    const decodeStarted = performance.now();
     let surface = api.glue_IMG_Load(fullPath);
+    chargeMainThreadBudget(performance.now() - decodeStarted);
     if (!surface) {
         scheduleImageFetch(imagePath);
         surface = api.glue_IMG_Load(fullPath);
@@ -95,7 +101,9 @@ export function loadUiTextureFromPath(api: JulGameSdlApi, imagePath: string): nu
         api.glue_SDL_ClearError?.();
         return null;
     }
+    const uploadStarted = performance.now();
     const tex = api.glue_SDL_CreateTextureFromSurface(0, surface);
+    chargeMainThreadBudget(performance.now() - uploadStarted);
     api.glue_SDL_FreeSurface(surface);
     if (!tex) {
         console.warn("UIImage: CreateTextureFromSurface failed for " + fullPath, api.glue_SDL_GetError?.());
