@@ -98,7 +98,7 @@ function ImGui_ImplSDL2_Init(window::Ptr{SDL2.SDL_Window}, renderer::Ptr{SDL2.SD
     end
 
     clipboard_text_data_ptr = Libc.malloc(sizeof(Cchar))
-    mouse_last_cursor_ptr = Libc.malloc(sizeof(SDL2.SDL_Cursor))
+    # Cache of the SDL cursor currently installed. The owned cursors live in MouseCursors.
     mouse_cursors = (
         SDL2.SDL_CreateSystemCursor(SDL2.SDL_SYSTEM_CURSOR_ARROW),
         SDL2.SDL_CreateSystemCursor(SDL2.SDL_SYSTEM_CURSOR_IBEAM),
@@ -124,7 +124,7 @@ function ImGui_ImplSDL2_Init(window::Ptr{SDL2.SDL_Window}, renderer::Ptr{SDL2.SD
         UInt32(0),
         Int32(0),
         mouse_cursors,
-        mouse_last_cursor_ptr,
+        C_NULL,
         Int32(0),
         false,
         false,
@@ -159,14 +159,8 @@ function ImGui_ImplSDL2_Init(window::Ptr{SDL2.SDL_Window}, renderer::Ptr{SDL2.SD
     # set clipboard
     platform_io = CImGui.GetPlatformIO()
     platform_io.Platform_SetClipboardTextFn = @cfunction(ImGui_ImplSDL2_SetClipboardText, Cvoid, (Ptr{Cvoid}, Ptr{Cchar}))
-    platform_io.Platform_GetClipboardTextFn = @cfunction(ImGui_ImplSDL2_GetClipboardText, Ptr{Cchar}, (Ptr{Cvoid},))
-    platform_io.Platform_ClipboardUserData = C_NULL
-    platform_io.Platform_SetImeDataFn = @cfunction(ImGui_ImplSDL2_PlatformSetImeData, Cvoid, (Ptr{Cvoid}, Ptr{CImGui.ImGuiViewport}, Ptr{CImGui.ImGuiPlatformImeData}))
-
-    #ifdef __EMSCRIPTEN__
-    #platform_io.Platform_OpenInShellFn = [](ImGuiContext*, const char* url) { ImGui_ImplSDL2_EmscriptenOpenURL(url); return true; };
-    #elif SDL_HAS_OPEN_URL
-    #platform_io.Platform_OpenInShellFn = [](ImGuiContext*, const char* url) { return SDL_OpenURL(url) == 0; };
+    platform_io.Platform_GetClipboardTextFn = @cfunction(ImGui_ImplSDL2_GetClipboardText, Ptr{C
+    
     #endif
 
     # Gamepad handling
@@ -174,12 +168,10 @@ function ImGui_ImplSDL2_Init(window::Ptr{SDL2.SDL_Window}, renderer::Ptr{SDL2.SD
     bd.WantUpdateGamepadsList = true
         
     
-    # Set platform dependent data in viewport
-    # Our mouse update function expect PlatformHandle to be filled for the main viewport
+    # Set platform dependent data in viewport.
+    # CImGui's getproperty on Ptr{ImGuiViewport} returns the address of the field, so this is not a block we allocated.
     main_viewport::Ptr{CImGui.ImGuiViewport} = CImGui.GetMainViewport()
-    handle_ptr = Ptr{UInt32}(Libc.malloc(sizeof(UInt32)))
-    unsafe_store!(handle_ptr, bd.WindowID)
-    main_viewport.PlatformHandle = handle_ptr
+    main_viewport.PlatformHandle = Ptr{Cvoid}(window)
     main_viewport.PlatformHandleRaw = C_NULL
     # SDL_SysWMinfo info;
     # SDL_VERSION(&info.version);
@@ -227,13 +219,8 @@ function ImGui_ImplSDL2_Shutdown()
         cursor != C_NULL && SDL2.SDL_FreeCursor(cursor)
     end
     bd.ClipboardTextData != C_NULL && Libc.free(bd.ClipboardTextData)
-    bd.MouseLastCursor != C_NULL && Libc.free(bd.MouseLastCursor)
-
-    main_viewport = CImGui.GetMainViewport()
-    if main_viewport.PlatformHandle != C_NULL
-        Libc.free(main_viewport.PlatformHandle)
-        main_viewport.PlatformHandle = C_NULL
-    end
+    # MouseLastCursor aliases an entry in MouseCursors, which SDL_FreeCursor already released.
+    # PlatformHandle is the SDL window, owned by the editor, not this backend.
 
     io.BackendPlatformName = C_NULL
     io.BackendPlatformUserData = C_NULL

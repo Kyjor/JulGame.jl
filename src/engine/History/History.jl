@@ -42,7 +42,6 @@ module HistoryModule
             return this
         end
     end
-    JulGame.EventsModule.ObserverModule.add_observer((event, data) -> on_notify(event, data))
 
     function on_notify(event::Symbol, data::Any)
         if event == :updated_transform
@@ -183,5 +182,12 @@ module HistoryModule
         if !found
             @warn "  Entity $(id) not found in scene!"
         end
+    end
+
+    # A callback created while precompiling keeps its cfunction pointer in the package image.
+    # That address is unmapped on the next load, so the first transform edit segfaults.
+    function __init__()
+        ccall(:jl_generating_output, Cint, ()) == 0 || return
+        JulGame.EventsModule.ObserverModule.add_observer((event, data) -> on_notify(event, data))
     end
 end

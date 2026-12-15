@@ -833,7 +833,7 @@ module Editor
                                 end
                             end
                             # duplicate selected entity with ctrl+d
-                            if JulGame.InputModule.get_button_held_down(currentSceneMain.input, "LCTRL") && JulGame.InputModule.get_button_pressed(currentSceneMain.input, "D") && currentSceneMain.selectedEntities !== nothing && length(currentSceneMain.selectedEntities) > 0
+                            if JulGame.InputModule.get_button_held_down(currentSceneMain.input, "LCTRL") && !JulGame.InputModule.get_button_held_down(currentSceneMain.input, "LSHIFT") && JulGame.InputModule.get_button_pressed(currentSceneMain.input, "D") && currentSceneMain.selectedEntities !== nothing && length(currentSceneMain.selectedEntities) > 0
                                 for entity in currentSceneMain.selectedEntities
                                     JulGame.duplicate(entity)
                                 end
