@@ -1,5 +1,7 @@
 /** Lazy-fetch UI images into Emscripten MEMFS (runtime-created paths miss scene preload). */
 
+import { loadShippedAssetManifest, shippedName } from "./shippedAssets";
+
 type EmFs = {
     mkdirTree: (p: string) => void;
     writeFile: (p: string, d: Uint8Array) => void;
@@ -93,13 +95,17 @@ export function scheduleImageFetch(relPath: string): void {
     pending.add(relPath);
     void (async () => {
         try {
-            let res = await fetch(url);
-            if (!res.ok && /\.png$/i.test(relPath)) {
-                const jpgUrl = assetFetchUrl(relPath.replace(/\.png$/i, ".jpg"));
-                if (jpgUrl) {
-                    res = await fetch(jpgUrl);
-                }
+            const base = memfsBaseUrl();
+            await loadShippedAssetManifest(base);
+            const shipped = shippedName("images", servedAssetRel(relPath));
+            if (!shipped) {
+                throw new Error("not shipped");
             }
+            const shippedUrl = new URL(
+                `assets/images/${shipped}`,
+                base.endsWith("/") ? base : `${base}/`,
+            ).href;
+            const res = await fetch(shippedUrl);
             if (!res.ok) {
                 throw new Error(String(res.status));
             }

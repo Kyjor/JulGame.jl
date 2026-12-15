@@ -1,5 +1,6 @@
 import type { JulGameSdlApi } from "../../../../src/platform/sdl-wasm/SDLBridge";
 import { scheduleImageFetch } from "../../../../src/engine/runtime/memfsImage";
+import { chargeMainThreadBudget, mainThreadBudgetAvailable } from "../../../../src/engine/runtime/mainThreadBudget";
 import { normalizeAssetPath } from "../../../../src/engine/runtime/projectConfig";
 import type { UiProfiledElement } from "../../../../src/engine/runtime/uiDrawProfile";
 import { UI_align_to_anchor } from "./UIElement";
@@ -14,6 +15,8 @@ export type UiImageElement = JulGameUiElement & {
     forceClickCheck?: boolean;
     /** Set by `gfx_filter_health_bar`: only `percent` of the image is drawn, emptied from `direction`'s end. */
     fillCrop?: { percent: number; direction: string } | null;
+    /** Source rect in texture pixels. Julia `UIImage.crop` (x, y, z=width, t=height). */
+    sourceCrop?: { x: number; y: number; w: number; h: number } | null;
 };
 
 const imageTextures = new Map<string, number>();
@@ -54,7 +57,23 @@ export function hydrateUiImageFromJson(json: Record<string, unknown>): UiImageEl
         hoverExitEvents: [],
         texture: null,
         forceClickCheck: !!json.forceClickCheck,
+        sourceCrop: sourceCropFromJson(json.crop),
     };
+}
+
+function sourceCropFromJson(raw: unknown): { x: number; y: number; w: number; h: number } | null {
+    if (raw == null || typeof raw !== "object") {
+        return null;
+    }
+    const c = raw as { x?: number; y?: number; z?: number; t?: number; w?: number; h?: number };
+    const x = c.x ?? 0;
+    const y = c.y ?? 0;
+    const w = c.w ?? c.z ?? 0;
+    const h = c.h ?? c.t ?? 0;
+    if (w <= 0 || h <= 0) {
+        return null;
+    }
+    return { x, y, w, h };
 }
 
 export function loadUiTextureFromPath(api: JulGameSdlApi, imagePath: string): number | null {
@@ -66,7 +85,12 @@ export function loadUiTextureFromPath(api: JulGameSdlApi, imagePath: string): nu
         return cached;
     }
     const fullPath = "/game/assets/images/" + imagePath;
+    if (!mainThreadBudgetAvailable()) {
+        return null;
+    }
+    const decodeStarted = performance.now();
     let surface = api.glue_IMG_Load(fullPath);
+    chargeMainThreadBudget(performance.now() - decodeStarted);
     if (!surface) {
         scheduleImageFetch(imagePath);
         surface = api.glue_IMG_Load(fullPath);
@@ -77,7 +101,9 @@ export function loadUiTextureFromPath(api: JulGameSdlApi, imagePath: string): nu
         api.glue_SDL_ClearError?.();
         return null;
     }
+    const uploadStarted = performance.now();
     const tex = api.glue_SDL_CreateTextureFromSurface(0, surface);
+    chargeMainThreadBudget(performance.now() - uploadStarted);
     api.glue_SDL_FreeSurface(surface);
     if (!tex) {
         console.warn("UIImage: CreateTextureFromSurface failed for " + fullPath, api.glue_SDL_GetError?.());
@@ -175,7 +201,16 @@ export function UI_render_UIImage(api: JulGameSdlApi, self: UiImageElement): voi
     const h = Math.round(self.size.y);
     const flip = self.isFlipped ? 1 : 0;
     step("renderCopy", () => {
-        if (self.fillCrop != null) {
+        const src = self.sourceCrop;
+        const texScale = Number((globalThis as any).JulGame?.WEB_TEXTURE_SCALE ?? 1) || 1;
+        if (src != null && src.w > 0 && src.h > 0) {
+            renderCopy(
+                texture, 1,
+                Math.floor(src.x * texScale), Math.floor(src.y * texScale),
+                Math.max(1, Math.floor(src.w * texScale)), Math.max(1, Math.floor(src.h * texScale)),
+                x, y, w, h, 0, 0, 0, flip,
+            );
+        } else if (self.fillCrop != null) {
             renderFillCropped(api, texture, self.fillCrop, x, y, w, h, flip);
         } else {
             renderCopy(texture, 0, 0, 0, 0, 0, x, y, w, h, 0, 0, 0, flip);

@@ -1,4 +1,6 @@
 module JulGameEditor
+    __precompile__(false)
+
     include("../Editor.jl")
     
     function run()

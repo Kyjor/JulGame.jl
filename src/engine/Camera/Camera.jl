@@ -39,6 +39,15 @@ module CameraModule
         end
     end
 
+    Base.@constprop :aggressive @inline function Base.getproperty(camera::Union{Nothing, Camera}, property::Symbol)
+        return getfield(camera::Camera, property)
+    end
+
+    Base.@constprop :aggressive @inline function Base.setproperty!(camera::Union{Nothing, Camera}, property::Symbol, value)
+        setfield!(camera::Camera, property, value)
+        return value
+    end
+
     """Pixels per world unit for 2D rendering (SCALE_UNITS × camera zoom)."""
     @inline function pixels_per_world_unit(camera::Union{Nothing, Camera})
         camera === nothing && return JulGame.SCALE_UNITS
@@ -46,7 +55,7 @@ module CameraModule
     end
 
     function update(this::Camera)
-        if !JulGame.IS_EDITOR && JulGame.WindowManagerModule.get_logical_size().x != this.size.x || JulGame.WindowManagerModule.get_logical_size().y != this.size.y
+        if !JulGame.IS_EDITOR && (JulGame.WindowManagerModule.get_logical_size().x != this.size.x || JulGame.WindowManagerModule.get_logical_size().y != this.size.y)
             JulGame.WindowManagerModule.set_logical_size(this.size.x, this.size.y)
             @debug "Logical size changed to $(this.size)"
         end
@@ -88,7 +97,7 @@ module CameraModule
         try
             setfield!(this, s, x)
         catch e
-            println(e)
+            JulGame.log_exception("Failed to set camera property", e)
         end
     end
 end

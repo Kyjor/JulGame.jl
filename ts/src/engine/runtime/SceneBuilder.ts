@@ -11,6 +11,8 @@ import { Transform } from "../../../_generated/src/engine/Component/Transform";
 import type { Scene } from "../../../_generated/src/engine/Scene";
 import { attachDefaultCamera } from "./julGameBootstrap";
 import { flushPendingImageFetches, servedAssetRel } from "./memfsImage";
+import { loadShippedAssetManifest, shippedName } from "./shippedAssets";
+import { chargeMainThreadBudget, mainThreadBudgetAvailable, resetMainThreadBudget, yieldMainThread } from "./mainThreadBudget";
 import { invalidateTextureCachesForImagePath } from "./textureCache";
 import type { JulGameSdlApi } from "../../platform/sdl-wasm/SDLBridge";
 import { commaSeparatedAssetPath, normalizeAssetPath, resolveSpritePixelsPerUnit } from "./projectConfig";
@@ -29,6 +31,31 @@ import { UI_align_to_anchor } from "../../../_generated/src/engine/UI/UIElement"
 
 /** Minimal valid PNG (1×1) for MEMFS when project assets are missing locally. */
 const PNG_1X1 = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="), (ch) => ch.charCodeAt(0));
+
+/** Names the game asks for that reuse another sound file. Kept in the loader so the package does not store a second copy. */
+const SOUND_ALIASES: Record<string, string> = {
+    "sfx-coin-0000.wav": "sfx-touch-0000.wav",
+    "sfx-error-0000.wav": "sfx-no-0000.wav",
+    "sfx-hit-0001.wav": "sfx-hit-0000.wav",
+    "sfx-shield-0001.wav": "sfx-swing-0000.wav",
+    "sfx-heal-0001.wav": "sfx-eat1-0000.wav",
+    "sfx-burn-0001.wav": "sfx-whip-0000.wav",
+    "sfx-freeze-0001.wav": "sfx-swoosh-0000.wav",
+    "sfx-poison-0001.wav": "sfx-mystery-0000.wav",
+    "sfx-skill-0001.wav": "sfx-swoosh-0000.wav",
+    ...Object.fromEntries(
+        Array.from({ length: 24 }, (_, i) => {
+            const n = i + 2;
+            const tiers = [2, 6, 10, 14, 18, 22, 25];
+            const tier = tiers.find((t) => t >= n) ?? 25;
+            return tier === n ? null : [`sfx-combo${n}-0000.wav`, `sfx-combo${tier}-0000.wav`];
+        }).filter((pair): pair is [string, string] => pair != null),
+    ),
+};
+
+function resolveSoundRel(rel: string): string {
+    return SOUND_ALIASES[rel] ?? rel;
+}
 
 /** Inline fallback when `sceneJsonUrl` fetch fails (single sprite entity). */
 export const MINIMAL_STRIPPED_SCENE: SceneJson = {
@@ -128,7 +155,15 @@ function writeMemfsFile(fs: NonNullable<EmMod["FS"]>, memPath: string, data: Uin
     if (slash > 0) {
         fs.mkdirTree(memPath.slice(0, slash));
     }
+    const started = performance.now();
     fs.writeFile(memPath, data);
+    chargeMainThreadBudget(performance.now() - started);
+}
+
+async function yieldIfMainThreadBusy(): Promise<void> {
+    if (!mainThreadBudgetAvailable()) {
+        await yieldMainThread();
+    }
 }
 
 function memfsPathExists(fs: NonNullable<EmMod["FS"]>, memPath: string): boolean {
@@ -191,19 +226,14 @@ async function fetchAssetBytes(url: string): Promise<Uint8Array> {
     return new Uint8Array(await res.arrayBuffer());
 }
 
-/** Opaque PNGs may be shipped as JPG after web compress; retry `.jpg` when `.png` 404s. */
+/** Opaque PNGs may be shipped as JPG. Ask the manifest which name exists before fetching. */
 async function fetchImageAssetBytes(base: string, requestedRel: string): Promise<Uint8Array> {
     const rel = servedAssetRel(requestedRel);
-    const url = `${base}/assets/images/${rel}`;
-    try {
-        return await fetchAssetBytes(url);
-    } catch (err) {
-        if (!/\.png$/i.test(rel)) {
-            throw err;
-        }
-        const jpgRel = rel.replace(/\.png$/i, ".jpg");
-        return await fetchAssetBytes(`${base}/assets/images/${jpgRel}`);
+    const shipped = shippedName("images", rel);
+    if (!shipped) {
+        throw new Error("not shipped");
     }
+    return await fetchAssetBytes(`${base}/assets/images/${shipped}`);
 }
 
 export type SceneJson = {
@@ -410,6 +440,27 @@ export function scheduleBackgroundAssetsToMemfs(
     void syncAssetsToMemfs(emscriptenModule, new Set(paths), new Set(), new Set(), memfsAssetBaseUrl);
 }
 
+/** Fetch a scene's images, sounds, and fonts into MEMFS. Safe to call again; files already present are skipped. */
+export async function ensureSceneAssetsInMemfs(
+    emscriptenModule: EmMod,
+    json: SceneJson,
+    sceneFileName: string,
+    memfsAssetBaseUrl: string,
+): Promise<string[]> {
+    const collected = collectSceneAssetPaths(json, sceneFileName);
+    for (const path of collectDeferredImagePaths(json, sceneFileName)) {
+        collected.imagePaths.add(path);
+    }
+    await syncAssetsToMemfs(
+        emscriptenModule,
+        collected.imagePaths,
+        collected.soundPaths,
+        collected.fontPaths,
+        memfsAssetBaseUrl,
+    );
+    return [...collected.imagePaths];
+}
+
 async function syncAssetsToMemfs(
     emscriptenModule: EmMod,
     imagePaths: Set<string>,
@@ -423,6 +474,7 @@ async function syncAssetsToMemfs(
         return;
     }
     const base = memfsAssetBaseUrl.replace(/\/$/, "");
+    await loadShippedAssetManifest(base);
     const loadStarted = performance.now();
 
     if (imagePaths.size > 0) {
@@ -446,6 +498,7 @@ async function syncAssetsToMemfs(
             try {
                 const data = await fetchImageAssetBytes(base, rel);
                 writeMemfsFile(fs, memPath, data);
+                await yieldIfMainThreadBusy();
                 const api = sdlApi();
                 if (api && hadPlaceholder) {
                     invalidateTextureCachesForImagePath(rel, api);
@@ -462,10 +515,24 @@ async function syncAssetsToMemfs(
             if (memfsPathExists(fs, memPath)) {
                 return;
             }
-            const url = new URL(`assets/sounds/${servedAssetRel(rel)}`, `${base}/`).href;
+            const resolved = servedAssetRel(resolveSoundRel(rel));
+            const shipped = shippedName("sounds", resolved);
+            if (!shipped) {
+                return;
+            }
+            const url = new URL(`assets/sounds/${shipped}`, `${base}/`).href;
             try {
                 const data = await fetchAssetBytes(url);
                 writeMemfsFile(fs, memPath, data);
+                // Callers ask for either the name in the scene/script list or the latest
+                // shipped version (`music-chivalrousbravery-0000` vs `-0003`). Keep both.
+                if (resolved !== rel) {
+                    const resolvedMem = `/game/assets/sounds/${resolved}`;
+                    if (resolvedMem !== memPath && !memfsPathExists(fs, resolvedMem)) {
+                        writeMemfsFile(fs, resolvedMem, data);
+                    }
+                }
+                await yieldIfMainThreadBusy();
                 console.debug(`SceneBuilder: synced sound ${rel} (${data.byteLength} bytes)`);
             } catch (e) {
                 console.warn(`SceneBuilder: missing sound asset: ${url}`, e);
@@ -486,6 +553,7 @@ async function syncAssetsToMemfs(
                     jg.FONT_CACHE[commaSeparatedAssetPath(rel)] = data;
                 }
                 writeMemfsFile(fs, memPath, data);
+                await yieldIfMainThreadBusy();
                 console.debug(`SceneBuilder: synced font ${rel} (${data.byteLength} bytes)`);
             } catch (e) {
                 console.warn(`SceneBuilder: missing font asset: ${url}`, e);
@@ -639,6 +707,7 @@ export async function applyStrippedSceneData(
     }
     await syncAssetsToMemfs(emscriptenModule, imagePaths, soundPaths, fontPaths, opts.memfsAssetBaseUrl);
     flushPendingImageFetches();
+    resetMainThreadBudget();
 
     scene.entities = [];
     scene.uiElements = [];
@@ -664,10 +733,14 @@ export async function applyStrippedSceneData(
     resolveUiElementParents(scene.uiElements, scene.entities);
     alignLoadedScreenTextBoxes(scene.uiElements);
 
+    if (sceneFileName) {
+        scene.name = sceneFileName.replace(/\.json$/i, "");
+    }
+
     if (opts.loadScripts !== false) {
         instantiateScripts(scene.entities);
         if (!opts.deferScriptInitialize) {
-            initializeAllScripts(scene.entities);
+            await initializeAllScripts(scene.entities);
         }
     }
 
@@ -745,6 +818,7 @@ export async function mergeStrippedSceneData(
     }
     await syncAssetsToMemfs(emscriptenModule, imagePaths, soundPaths, fontPaths, opts.memfsAssetBaseUrl);
     flushPendingImageFetches();
+    resetMainThreadBudget();
 
     const existingEntityIds = new Set(scene.entities.map((e) => String((e as Entity).id)));
     const existingUiIds = new Set(scene.uiElements.map((u) => String((u as SceneTextBox).id)));
@@ -756,6 +830,9 @@ export async function mergeStrippedSceneData(
         const entity = buildEntityFromJson(ent, scene);
         if (entity) {
             scene.entities.push(entity);
+        }
+        if (!mainThreadBudgetAvailable()) {
+            await yieldMainThread();
         }
     }
 

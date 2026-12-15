@@ -12,8 +12,6 @@ using CImGui.CSyntax.CStatic
 using CImGui: ImVec2, ImVec4, IM_COL32
 using Dates
 
-include("FileExplorer.jl")
-
 """
     Favorites management
 """

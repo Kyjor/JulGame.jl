@@ -91,7 +91,6 @@ module SpriteModule
             if this.image == C_NULL
                 error = unsafe_string(SDL2.SDL_GetError())
                 @error(string("Couldn't open image! path: $(fullPath) SDL Error: ", error))
-                Base.show_backtrace(stdout, catch_backtrace())
                 return
             end
             surface = unsafe_wrap(Array, this.image, 10; own = false)
@@ -349,8 +348,8 @@ module SpriteModule
             Ref(SDL2.SDL_Point(Math.TypeConversions.safe_int32_convert(round(calculatedCenter.x)), Math.TypeConversions.safe_int32_convert(round(calculatedCenter.y)))) :
             Ref(SDL2.SDL_FPoint(calculatedCenter.x, calculatedCenter.y))
     
-        this.lastRenderedScreenPosition = Math.Vector2f(convert(Float64, dstRect[].x), convert(Float64, dstRect[].y))
-        this.lastRenderedScreenSize = Math.Vector2f(convert(Float64, dstRect[].w), convert(Float64, dstRect[].h))
+        this.lastRenderedScreenPosition = Math.Vector2f(Float64(dstRect[].x), Float64(dstRect[].y))
+        this.lastRenderedScreenSize = Math.Vector2f(Float64(dstRect[].w), Float64(dstRect[].h))
         # Render with appropriate precision
         renderFn = this.isFloatPrecision ? SDL2.SDL_RenderCopyExF : SDL2.SDL_RenderCopyEx
         if renderFn(JulGame.Renderer::Ptr{SDL2.SDL_Renderer}, texture_to_render, srcRect, dstRect, this.rotation, rotationCenter, this.isFlipped ? SDL2.SDL_FLIP_HORIZONTAL : SDL2.SDL_FLIP_NONE) != 0
@@ -534,7 +533,7 @@ module SpriteModule
     function prewarm_effect_textures!(jobs::Vector)
         for (imagePath, effects) in jobs
             effects_any = Any[e for e in effects]
-            signature = string(imagePath, "|", serialize_effects(effects_any))
+            signature = string(imagePath, "|", JG.EffectsModule.serialize_effects(effects_any))
             if signature in EFFECT_PREWARM_SUBMITTED
                 continue
             end
@@ -589,22 +588,23 @@ module SpriteModule
         if JGStaticModule.LIB_AVAILABLE
             ccall((:static_sdl_clear_error, JGStaticModule.LIB_PATH), Cvoid, ())
             this.image = get_or_load_surface(imagePath, imagePath)
-            if this.image != C_NULL
-                size_xy = Vector{Int32}(undef, 2)
-                GC.@preserve size_xy ccall(
-                    (:static_surface_size, JGStaticModule.LIB_PATH),
-                    Cvoid,
-                    (Ptr{Cvoid}, Ptr{Int32}),
-                    Ptr{Cvoid}(this.image),
-                    pointer(size_xy),
-                )
-                this.size = Math.Vector2(size_xy[1], size_xy[2])
+            if this.image == C_NULL
+                @error("Couldn't open image '$imagePath'!")
+                return
             end
+            size_xy = Vector{Int32}(undef, 2)
+            GC.@preserve size_xy ccall(
+                (:static_surface_size, JGStaticModule.LIB_PATH),
+                Cvoid,
+                (Ptr{Cvoid}, Ptr{Int32}),
+                Ptr{Cvoid}(this.image),
+                pointer(size_xy),
+            )
+            this.size = Math.Vector2(size_xy[1], size_xy[2])
             this.image = Ptr{SDL2.LibSDL2.SDL_Surface}(this.image)
             this.texture = get_or_create_texture(this.imagePath, this.image)
             if this.texture == C_NULL
                 @error("Failed to create texture from image.")
-                Base.show_backtrace(stdout, catch_backtrace())
                 return
             end
             Component.set_color(this)
@@ -636,7 +636,13 @@ module SpriteModule
         # elseif this.imagePath != imagePath
         #     this.imagePath = imagePath
         # end
-    
+
+        # A missing file leaves a null surface. Wrapping that pointer segfaults.
+        if this.image == C_NULL
+            @error("Couldn't open image '$imagePath'! SDL Error: $(error)")
+            return
+        end
+
         # Get image size
         surface = unsafe_wrap(Array, this.image, 10; own = false)
         this.size = Math.Vector2(surface[1].w, surface[1].h)
@@ -646,7 +652,6 @@ module SpriteModule
 
         if this.texture == C_NULL
             @error("Failed to create texture from image.")
-            Base.show_backtrace(stdout, catch_backtrace())
             return
         end
 
@@ -739,7 +744,10 @@ module SpriteModule
        return false
     end
 
-    function Base.setproperty!(this::InternalSprite, s::Symbol, x)
+    JulGame.as_sprite(sprite::InternalSprite)::InternalSprite = sprite
+    @inline JulGame.as_sprite(sprite::JulGame.ISprite)::InternalSprite = sprite::InternalSprite
+
+    Base.@constprop :aggressive function Base.setproperty!(this::InternalSprite, s::Symbol, x)
         @debug("setting sprite property $(s) to: $(x)")
         try
             if s == :imagePath
@@ -754,9 +762,7 @@ module SpriteModule
             
             setfield!(this, s, x)
         catch e
-            @error "Error setting sprite property $(s) to: $(x)"
-            @error "Error: $e"
-            Base.show_backtrace(stderr, catch_backtrace())
+            JulGame.log_exception("Error setting sprite property $(s)", e)
         end
     end
 end

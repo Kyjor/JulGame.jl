@@ -1,6 +1,7 @@
 export {}
 import { clamp, haskey, joinpath, pointer, unsafe_string, unsafe_wrap } from "../../../../src/engine/core/juliaHelpers";
 import { scheduleImageFetch } from "../../../../src/engine/runtime/memfsImage";
+import { chargeMainThreadBudget, mainThreadBudgetAvailable } from "../../../../src/engine/runtime/mainThreadBudget";
 
 /** Emscripten null pointers arrive as `0`; `0 != null` is true in JS. */
 function isSdlPtr(p: unknown): p is number {
@@ -177,8 +178,10 @@ function isSdlPtr(p: unknown): p is number {
         // Calculate position
         let position = self.parent.transform.position
     
+        // Web package ships half-res textures (WEB_TEXTURE_SCALE 0.5). Dev leaves this at 1.
+        const texScale = Number((globalThis as any).JulGame?.WEB_TEXTURE_SCALE ?? 1) || 1
         // Calculate source rectangle
-        let srcRect = (self.crop == null || (self.crop.x === 0 && self.crop.y === 0 && self.crop.z === 0 && self.crop.t === 0)) ? null : (globalThis as any).JulGameSdl.glue_SDL_Rect(self.crop.x, self.crop.y, self.crop.z, self.crop.t)
+        let srcRect = (self.crop == null || (self.crop.x === 0 && self.crop.y === 0 && self.crop.z === 0 && self.crop.t === 0)) ? null : (globalThis as any).JulGameSdl.glue_SDL_Rect(Math.floor(self.crop.x * texScale), Math.floor(self.crop.y * texScale), Math.max(1, Math.floor(self.crop.z * texScale)), Math.max(1, Math.floor(self.crop.t * texScale)))
     
         // Calculate pixels per unit
         let ppu = self.pixelsPerUnit > 0 ? self.pixelsPerUnit : (globalThis as any).JulGame.PIXELS_PER_UNIT
@@ -188,8 +191,8 @@ function isSdlPtr(p: unknown): p is number {
         
         // Always use original sprite size for positioning calculations
         let crop = self.crop == null ? {x: 0, y: 0, z: 0, t: 0} : self.crop
-        let cropWidth = srcRect == null ? (self.size?.x ?? 0) : crop.z
-        let cropHeight = srcRect == null ? (self.size?.y ?? 0) : crop.t
+        let cropWidth = srcRect == null ? (self.size?.x ?? 0) / texScale : crop.z
+        let cropHeight = srcRect == null ? (self.size?.y ?? 0) / texScale : crop.t
         let scaleX = self.parent.transform.scale.x
         let scaleY = self.parent.transform.scale.y
     
@@ -331,6 +334,21 @@ function isSdlPtr(p: unknown): p is number {
 
     function is_shared_surface(surface: any): boolean { return SURFACE_CACHE_PTRS.has(surface) }
 
+    /** Decode one image into the shared surface cache. Scene loads then skip the PNG decode. */
+    function warm_image_surface(imagePath: string): "ready" | "later" | "missing" {
+        if (!imagePath) {
+            return "ready"
+        }
+        if (isSdlPtr(SURFACE_CACHE[imagePath])) {
+            return "ready"
+        }
+        if (!mainThreadBudgetAvailable()) {
+            return "later"
+        }
+        const fullPath = joinpath((globalThis as any).JulGame.BasePath, "assets", "images", imagePath)
+        return isSdlPtr(get_or_load_surface(fullPath, imagePath)) ? "ready" : "missing"
+    }
+
     function get_or_load_surface(fullPath: string, imagePath: string) {
         let cached = SURFACE_CACHE[imagePath] ?? null
         if (isSdlPtr(cached)) {
@@ -364,7 +382,12 @@ function isSdlPtr(p: unknown): p is number {
     if (!isSdlPtr(surface)) {
         return null
     }
+    if (!mainThreadBudgetAvailable()) {
+        return null
+    }
+    const uploadStarted = performance.now()
     let tex = (globalThis as any).JulGameSdl.glue_SDL_CreateTextureFromSurface((globalThis as any).JulGame.Renderer, surface)
+    chargeMainThreadBudget(performance.now() - uploadStarted)
     if (isSdlPtr(tex)) {
         cache[imagePath] = tex
         return tex
@@ -404,6 +427,11 @@ function Component_load_image(self: InternalSprite, imagePath: string) {
     }
 
     function load_image_sdl(fullPath: string, imagePath: string) {
+        // Decoding here shares the main thread with the music callback. Skip when
+        // this frame's budget is spent; Component_draw retries next frame.
+        if (!mainThreadBudgetAvailable()) {
+            return null
+        }
         let commaSeparatedPath = (globalThis as any).JulGame.get_comma_separated_path(imagePath)
         if (haskey((globalThis as any).JulGame.IMAGE_CACHE, commaSeparatedPath)) {
             let raw_data = (globalThis as any).JulGame.IMAGE_CACHE[commaSeparatedPath]
@@ -411,7 +439,9 @@ function Component_load_image(self: InternalSprite, imagePath: string) {
             if (isSdlPtr(rw)) {
                 console.debug("loading image from cache")
                 console.debug("comma separated path: ", commaSeparatedPath)
+                const decodeStarted = performance.now()
                 const fromRw = (globalThis as any).JulGameSdl.glue_IMG_Load_RW(rw, 1)
+                chargeMainThreadBudget(performance.now() - decodeStarted)
                 if (isSdlPtr(fromRw)) {
                     return fromRw
                 }
@@ -419,7 +449,12 @@ function Component_load_image(self: InternalSprite, imagePath: string) {
         }
         console.debug(`Loading image from disk ${fullPath} for sprite, there are ${Object.keys((globalThis as any).JulGame.IMAGE_CACHE).length} images in cache`)
 
+        if (!mainThreadBudgetAvailable()) {
+            return null
+        }
+        const decodeStarted = performance.now()
         let surface = (globalThis as any).JulGameSdl.glue_IMG_Load(fullPath)
+        chargeMainThreadBudget(performance.now() - decodeStarted)
         if (isSdlPtr(surface)) {
             return surface
         }
@@ -461,4 +496,4 @@ function Component_load_image(self: InternalSprite, imagePath: string) {
        // TODO: check if the mouse is hovering over any of the sprites pixels
        return false
     }
-export { Component_destroy, Component_draw, Component_duplicate, Component_flip, Component_initialize, Component_is_mouse_hovering, Component_load_image, Component_set_color, InternalSprite, Sprite, clear_surface_cache, compute_effect_prewarm_surface, effect_prewarm_pending, finalize_effect_prewarm, get_or_create_texture, get_or_load_surface, is_shared_surface, load_image_sdl, prewarm_effect_textures, pump_effect_prewarm }
+export { Component_destroy, Component_draw, Component_duplicate, Component_flip, Component_initialize, Component_is_mouse_hovering, Component_load_image, Component_set_color, InternalSprite, Sprite, clear_surface_cache, compute_effect_prewarm_surface, effect_prewarm_pending, finalize_effect_prewarm, get_or_create_texture, get_or_load_surface, is_shared_surface, load_image_sdl, prewarm_effect_textures, pump_effect_prewarm, warm_image_surface }

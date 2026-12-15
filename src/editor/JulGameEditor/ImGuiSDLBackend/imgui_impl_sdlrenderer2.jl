@@ -8,6 +8,12 @@ function ImGui_ImplSDLRenderer2_GetBackendData()::Ptr{ImGui_ImplSDLRenderer2_Dat
     return CImGui.GetCurrentContext() != C_NULL ? unsafe_load(io.BackendRendererUserData) : Ptr{ImGui_ImplSDLRenderer2_Data}(C_NULL)
 end
 
+# Identifier callback. ImGui compares the function pointer, so the body stays empty.
+function ImGui_ImplSDLRenderer2_DrawCallback_ResetRenderState(::Ptr{CImGui.ImDrawList}, ::Ptr{CImGui.ImDrawCmd})
+end
+
+const _RESET_RENDER_STATE = Ref{Ptr{Cvoid}}(C_NULL)
+
 # Functions
 function ImGui_ImplSDLRenderer2_Init(renderer::Ptr{SDL2.SDL_Renderer})
     io = CImGui.GetIO()
@@ -15,17 +21,20 @@ function ImGui_ImplSDLRenderer2_Init(renderer::Ptr{SDL2.SDL_Renderer})
     @assert renderer !== C_NULL && renderer != C_NULL "SDL2.SDL_Renderer not initialized!"
 
     # Setup backend capabilities flags
-    bd = ImGui_ImplSDLRenderer2_Data(renderer, C_NULL)
+    bd = ImGui_ImplSDLRenderer2_Data(renderer)
     bd_ptr = Ptr{ImGui_ImplSDLRenderer2_Data}(Libc.malloc(sizeof(ImGui_ImplSDLRenderer2_Data)))
-    #println("Backend data pointer: ", bd_ptr)
     unsafe_store!(bd_ptr, bd)
 
     io.BackendRendererUserData = bd_ptr
-    #println("Backend data stored: ", io.BackendRendererUserData)
-    #println("Renderer pointer: ", renderer)
     io.BackendRendererName = pointer("imgui_impl_sdlrenderer2")
-    io.BackendFlags = unsafe_load(io.BackendFlags) | CImGui.ImGuiBackendFlags_RendererHasVtxOffset # We can honor the  CImGui.ImDrawCmd::VtxOffset field, allowing for large meshes.
-    ImGui_ImplSDLRenderer2_CreateFontsTexture(bd_ptr)
+    io.BackendFlags = unsafe_load(io.BackendFlags) | CImGui.ImGuiBackendFlags_RendererHasVtxOffset # We can honor the ImDrawCmd::VtxOffset field, allowing for large meshes.
+    io.BackendFlags = unsafe_load(io.BackendFlags) | CImGui.ImGuiBackendFlags_RendererHasTextures # Dynamic font atlas. Textures are created from ImDrawData during render.
+
+    if _RESET_RENDER_STATE[] == C_NULL
+        _RESET_RENDER_STATE[] = @cfunction(ImGui_ImplSDLRenderer2_DrawCallback_ResetRenderState, Cvoid, (Ptr{CImGui.ImDrawList}, Ptr{CImGui.ImDrawCmd}))
+    end
+    platform_io = CImGui.GetPlatformIO()
+    platform_io.DrawCallback_ResetRenderState = _RESET_RENDER_STATE[]
     return true
 end
 
@@ -33,26 +42,15 @@ function ImGui_ImplSDLRenderer2_Shutdown()
     bd = ImGui_ImplSDLRenderer2_GetBackendData()
     @assert bd != Ptr{ImGui_ImplSDLRenderer2_Data}(C_NULL) "No renderer backend to shutdown, or already shutdown?"
     io = CImGui.GetIO()
+    platform_io = CImGui.GetPlatformIO()
 
-    if bd.ClipboardTextData != Ptr{Cchar}(C_NULL)
-        SDL2.SDL_free(bd.ClipboardTextData)
-        bd.ClipboardTextData = Ptr{Cchar}(C_NULL)
-    end
-    for i = 0:CImGui.ImGuiMouseCursor_COUNT-1
-        if bd.MouseCursors[i] != Ptr{SDL2.SDL_Cursor}(C_NULL)
-            SDL2.SDL_FreeCursor(bd.MouseCursors[i])
-            bd.MouseCursors[i] = Ptr{SDL2.SDL_Cursor}(C_NULL)
-        end
-    end
+    ImGui_ImplSDLRenderer2_DestroyDeviceObjects()
 
     io.BackendRendererName = C_NULL
     io.BackendRendererUserData = C_NULL
-    #io.BackendFlags &= ~ImGuiBackendFlags_RendererHasVtxOffset
-
-    io.BackendFlags &= ~CImGui.ImGuiBackendFlags_HasMouseCursors
-    io.BackendFlags &= ~CImGui.ImGuiBackendFlags_HasSetMousePos
-    io.BackendFlags &= ~CImGui.ImGuiBackendFlags_HasGamepad
-    CImGui.IM_DELETE(bd)
+    io.BackendFlags = unsafe_load(io.BackendFlags) & ~(CImGui.ImGuiBackendFlags_RendererHasVtxOffset | CImGui.ImGuiBackendFlags_RendererHasTextures)
+    CImGui.ImGuiPlatformIO_ClearRendererHandlers(platform_io)
+    Libc.free(bd)
 end
 
 function ImGui_ImplSDLRenderer2_SetupRenderState()
@@ -127,6 +125,18 @@ function ImGui_ImplSDLRenderer2_RenderDrawData(draw_data)
         return
     end
 
+    # Dynamic font atlas. Most frames the list is one texture that is already OK.
+    tex_list = unsafe_load(draw_data.Textures)
+    if tex_list != C_NULL
+        textures = unsafe_load(tex_list)
+        for tex_i in 0:textures.Size-1
+            tex = unsafe_load(textures.Data, tex_i + 1)
+            if unsafe_load(tex.Status) != CImGui.ImTextureStatus_OK
+                ImGui_ImplSDLRenderer2_UpdateTexture(tex)
+            end
+        end
+    end
+
     old = BackupSDLRendererState()
     old.ClipEnabled = SDL2.SDL_RenderIsClipEnabled(bd.SDLRenderer) == SDL2.SDL_TRUE
     @c SDL2.SDL_RenderGetViewport(bd.SDLRenderer, &old.Viewport)
@@ -139,7 +149,7 @@ function ImGui_ImplSDLRenderer2_RenderDrawData(draw_data)
     # Render command lists
     ImGui_ImplSDLRenderer2_SetupRenderState()
     data = unsafe_load(draw_data)
-    GC.@preserve cmd_lists = unsafe_wrap(Vector{Ptr{CImGui.ImDrawList}}, data.CmdLists.Data, data.CmdListsCount)
+    GC.@preserve cmd_lists = unsafe_wrap(Vector{Ptr{CImGui.ImDrawList}}, data.CmdLists.Data, data.CmdLists.Size)
     for cmd_list in cmd_lists # struct  CImGui.ImDrawList
 
         vtx_buffer = cmd_list.VtxBuffer |> unsafe_load
@@ -147,13 +157,14 @@ function ImGui_ImplSDLRenderer2_RenderDrawData(draw_data)
         cmd_buffer = cmd_list.CmdBuffer |> unsafe_load
         
         for cmd_i = 0:cmd_buffer.Size-1
-            pcmd = cmd_buffer.Data + cmd_i * sizeof(CImGui.ImDrawCmd)
+            # Julia 1.13 pointer addition is in bytes, so scale element offsets explicitly.
+            pcmd = Ptr{CImGui.ImDrawCmd}(Ptr{UInt8}(cmd_buffer.Data) + cmd_i * sizeof(CImGui.ImDrawCmd))
 
             cb_funcptr = unsafe_load(pcmd.UserCallback)
             if cb_funcptr != C_NULL
                 # User callback, registered via  CImGui.ImDrawList::AddCallback()
                 # (ImDrawCallback_ResetRenderState is a special callback value used by the user to request the renderer to reset render state.)
-                if cb_funcptr == ctx.ImDrawCallback_ResetRenderState
+                if cb_funcptr == _RESET_RENDER_STATE[]
                     ImGui_ImplSDLRenderer2_SetupRenderState()
                 else
                     ccall(cb_funcptr, Cvoid, (Ptr{ CImGui.ImDrawList}, Ptr{ CImGui.ImDrawCmd}), cmd_list, pcmd)
@@ -181,18 +192,17 @@ function ImGui_ImplSDLRenderer2_RenderDrawData(draw_data)
 
                 @c SDL2.SDL_RenderSetClipRect(bd.SDLRenderer, &r) # This prevents rendering to outside of the current window. For example, if you have a window that is 800x600 and you try to render a 1000x1000 image, it will only render the part that is inside the window.
                 
+                vtx_base = Ptr{UInt8}(vtx_buffer.Data) + unsafe_load(pcmd.VtxOffset) * sizeof(CImGui.ImDrawVert)
                 pos_offset = offsetof(CImGui.ImDrawVert, Val(:pos))
                 uv_offset = offsetof(CImGui.ImDrawVert, Val(:uv))
                 col_offset = offsetof(CImGui.ImDrawVert, Val(:col))
-                xy = Ptr{Cfloat}(Ptr{Cvoid}(Ptr{Cchar}(vtx_buffer.Data + unsafe_load(pcmd.VtxOffset)) + pos_offset))
-                uv = Ptr{Cfloat}(Ptr{Cvoid}(Ptr{Cchar}(vtx_buffer.Data + unsafe_load(pcmd.VtxOffset)) + uv_offset))
-                color = Ptr{UInt32}(Ptr{Cvoid}(Ptr{Cchar}(vtx_buffer.Data + unsafe_load(pcmd.VtxOffset)) + col_offset))
-                    
-                tex = Ptr{SDL2.SDL_Texture}(CImGui.ImDrawCmd_GetTexID(pcmd))
-                offset = unsafe_load(pcmd.IdxOffset)*2 # TODO: understand why this is necessary to multiply by 2
-               
+                xy = Ptr{Cfloat}(vtx_base + pos_offset)
+                uv = Ptr{Cfloat}(vtx_base + uv_offset)
+                color = Ptr{UInt32}(vtx_base + col_offset)
+
+                tex = Ptr{SDL2.SDL_Texture}(UInt64(CImGui.ImDrawCmd_GetTexID(pcmd)))
                 elem_count = Int(unsafe_load(pcmd.ElemCount))
-                indices = Ptr{CImGui.ImDrawIdx}(idx_buffer.Data + (offset)) 
+                indices = Ptr{CImGui.ImDrawIdx}(Ptr{UInt8}(idx_buffer.Data) + unsafe_load(pcmd.IdxOffset) * sizeof(CImGui.ImDrawIdx)) 
                 
                 num_vertices = vtx_buffer.Size-unsafe_load(pcmd.VtxOffset)
                 owner_name = cmd_list._OwnerName |> unsafe_load |> unsafe_string # use for debugging
@@ -226,74 +236,57 @@ function ImGui_ImplSDLRenderer2_RenderDrawData(draw_data)
     end
 end
 
-function ImGui_ImplSDLRenderer2_CreateFontsTexture(bd::Ptr{ImGui_ImplSDLRenderer2_Data})::Bool
-    io = CImGui.GetIO()
+function ImGui_ImplSDLRenderer2_UpdateTexture(tex::Ptr{CImGui.ImTextureData})
     bd = ImGui_ImplSDLRenderer2_GetBackendData()
-
-    # Build texture atlas
-    pixels, width, height = io.Fonts.GetTexDataAsRGBA32()  # Load as RGBA 32-bit (75% of the memory is wasted, but default font is so small) because it is more likely to be compatible with user's existing shaders. If your ImTextureId represent a higher-level concept than just a GL texture id, consider calling GetTexDataAsAlpha8() instead to save on GPU memory.
-
-    # Upload texture to graphics system
-    # (Bilinear sampling is required by default. Set 'io.Fonts.Flags |= ImFontAtlasFlags_NoBakedLines' or 'style.AntiAliasedLinesUseTex = false' to allow point/nearest sampling)
-    bd.FontTexture = SDL2.SDL_CreateTexture(bd.SDLRenderer, SDL2.SDL_PIXELFORMAT_ABGR8888, SDL2.SDL_TEXTUREACCESS_STATIC, width, height)
-    if bd.FontTexture == C_NULL
-        error_msg = unsafe_string(SDL2.SDL_GetError())
-        println("error creating font texture: ", error_msg)
-        println("  renderer: ", bd.SDLRenderer)
-        println("  width: ", width, " height: ", height)
-        return false
-    end
-    SDL2.SDL_UpdateTexture(bd.FontTexture, C_NULL, pixels, 4 * width)
-    SDL2.SDL_SetTextureBlendMode(bd.FontTexture, SDL2.SDL_BLENDMODE_BLEND)
-    SDL2.SDL_SetTextureScaleMode(bd.FontTexture, SDL2.SDL_ScaleModeLinear)
-
-    # Store our identifier
-    io.Fonts.SetTexID(unsafe_convert(ImTextureID, pointer_from_objref(bd.FontTexture)))
-
-    return true
-end
-
-function ImGui_ImplSDLRenderer2_CreateFontsTexture(bd::Ptr{ImGui_ImplSDLRenderer2_Data})
-    io = CImGui.GetIO()
-    # Build texture atlas
-    fonts = unsafe_load(io.Fonts)
-    pixels = Ptr{Cuchar}(C_NULL)
-    width, height = Int32(0), Int32(0)
-    @c CImGui.ImFontAtlas_GetTexDataAsRGBA32(fonts, &pixels, &width, &height, C_NULL)
-
-    # Upload texture to graphics system
-    # (Bilinear sampling is required by default. Set 'io.Fonts.Flags |= ImFontAtlasFlags_NoBakedLines' or 'style.AntiAliasedLinesUseTex = false' to allow point/nearest sampling)
-    fonts.Flags = CImGui.ImFontAtlasFlags_NoBakedLines
-    bd.FontTexture = SDL2.SDL_CreateTexture(bd.SDLRenderer, SDL2.SDL_PIXELFORMAT_ABGR8888, SDL2.SDL_TEXTUREACCESS_STATIC, width, height)
-    if bd.FontTexture == C_NULL
-        println("error creating texture")
-        return false
-    end
-    println("font texture: ", bd.FontTexture)
-    SDL2.SDL_UpdateTexture(bd.FontTexture, C_NULL, pixels, 4 * width)
-    SDL2.SDL_SetTextureBlendMode(bd.FontTexture, SDL2.SDL_BLENDMODE_BLEND)
-    SDL2.SDL_SetTextureScaleMode(bd.FontTexture, SDL2.SDL_ScaleModeLinear)
-
-    # store our identifier
-    CImGui.ImFontAtlas_SetTexID(fonts, CImGui.ImTextureID(Int(bd.FontTexture)))
-
-    return true
-end
-
-function ImGui_ImplSDLRenderer2_DestroyFontsTexture()
-    io = CImGui.GetIO()
-    bd = ImGui_ImplSDLRenderer2_GetBackendData()
-    if bd.FontTexture != C_NULL
-        io.Fonts.SetTexID(0)
-        SDL2.SDL_DestroyTexture(bd.FontTexture)
-        bd.FontTexture = C_NULL
+    status = unsafe_load(tex.Status)
+    if status == CImGui.ImTextureStatus_WantCreate
+        width = unsafe_load(tex.Width)
+        height = unsafe_load(tex.Height)
+        sdl_texture = SDL2.SDL_CreateTexture(bd.SDLRenderer, SDL2.SDL_PIXELFORMAT_RGBA32, SDL2.SDL_TEXTUREACCESS_STATIC, width, height)
+        if sdl_texture == C_NULL
+            println("error creating texture: ", unsafe_string(SDL2.SDL_GetError()))
+            return
+        end
+        SDL2.SDL_UpdateTexture(sdl_texture, C_NULL, CImGui.ImTextureData_GetPixels(tex), CImGui.ImTextureData_GetPitch(tex))
+        SDL2.SDL_SetTextureBlendMode(sdl_texture, SDL2.SDL_BLENDMODE_BLEND)
+        SDL2.SDL_SetTextureScaleMode(sdl_texture, SDL2.SDL_ScaleModeLinear)
+        CImGui.ImTextureData_SetTexID(tex, CImGui.ImTextureID(UInt64(sdl_texture)))
+        CImGui.ImTextureData_SetStatus(tex, CImGui.ImTextureStatus_OK)
+    elseif status == CImGui.ImTextureStatus_WantUpdates
+        sdl_texture = Ptr{SDL2.SDL_Texture}(UInt64(CImGui.ImTextureData_GetTexID(tex)))
+        updates = unsafe_load(tex.Updates)
+        pitch = CImGui.ImTextureData_GetPitch(tex)
+        for i in 0:updates.Size-1
+            rect = unsafe_load(updates.Data, i + 1)
+            sdl_rect = SDL2.SDL_Rect(Int32(rect.x), Int32(rect.y), Int32(rect.w), Int32(rect.h))
+            pixels = CImGui.ImTextureData_GetPixelsAt(tex, Int32(rect.x), Int32(rect.y))
+            SDL2.SDL_UpdateTexture(sdl_texture, Ref(sdl_rect), pixels, pitch)
+        end
+        CImGui.ImTextureData_SetStatus(tex, CImGui.ImTextureStatus_OK)
+    elseif status == CImGui.ImTextureStatus_WantDestroy
+        tex_id = CImGui.ImTextureData_GetTexID(tex)
+        if tex_id != CImGui.ImTextureID_Invalid
+            sdl_texture = Ptr{SDL2.SDL_Texture}(UInt64(tex_id))
+            if sdl_texture != C_NULL
+                SDL2.SDL_DestroyTexture(sdl_texture)
+            end
+        end
+        CImGui.ImTextureData_SetTexID(tex, CImGui.ImTextureID_Invalid)
+        CImGui.ImTextureData_SetStatus(tex, CImGui.ImTextureStatus_Destroyed)
     end
 end
 
 function ImGui_ImplSDLRenderer2_CreateDeviceObjects()
-    return ImGui_ImplSDLRenderer2_CreateFontsTexture()
 end
 
 function ImGui_ImplSDLRenderer2_DestroyDeviceObjects()
-    ImGui_ImplSDLRenderer2_DestroyFontsTexture()
+    platform_io = CImGui.GetPlatformIO()
+    textures = unsafe_load(platform_io.Textures)
+    for i in 0:textures.Size-1
+        tex = unsafe_load(textures.Data, i + 1)
+        if unsafe_load(tex.RefCount) == 1
+            CImGui.ImTextureData_SetStatus(tex, CImGui.ImTextureStatus_WantDestroy)
+            ImGui_ImplSDLRenderer2_UpdateTexture(tex)
+        end
+    end
 end

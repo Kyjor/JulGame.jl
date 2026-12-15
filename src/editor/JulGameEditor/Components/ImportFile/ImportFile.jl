@@ -732,7 +732,7 @@ function show_file_import_dialog(renderer, current_scene_main=nothing, is_from_s
                          border_color)
             
             # Add the image
-            CImGui.Image(dialog.preview_texture, dialog.preview_size)
+            CImGui.Image(sdl_imgui_tex(dialog.preview_texture), dialog.preview_size)
             CImGui.Separator()
         end
         

@@ -6,7 +6,7 @@ mutable struct UIElementInstance
     name::String
 
     # positioning
-    anchor::Union{JulGame.Enum, Nothing}
+    anchor::Union{JulGame.Enum{Any}, Nothing}
     anchorOffset::Vector2
     isWorldEntity::Bool
     layer::Int
@@ -17,9 +17,9 @@ mutable struct UIElementInstance
     originalSize::Vector2
 
     # events
-    clickEvents::Vector{Function}
-    hoverEnterEvents::Vector{Function}
-    hoverExitEvents::Vector{Function}
+    clickEvents::Vector{ClickCallback}
+    hoverEnterEvents::Vector{HoverCallback}
+    hoverExitEvents::Vector{HoverCallback}
     forceClickCheck::Bool
     ignoreInputEvents::Bool
 
@@ -35,9 +35,9 @@ mutable struct UIElementInstance
     function UIElementInstance()
         this = new()
 
-        this.clickEvents = Function[]
-        this.hoverEnterEvents = Function[]
-        this.hoverExitEvents = Function[]
+        this.clickEvents = ClickCallback[]
+        this.hoverEnterEvents = HoverCallback[]
+        this.hoverExitEvents = HoverCallback[]
         this.forceClickCheck = false
         this.ignoreInputEvents = false  
         
@@ -45,78 +45,104 @@ mutable struct UIElementInstance
     end
 end
 
-relationships = Dict{JulGame.IUIElement, UIElementInstance}()
+"""Shared state of a UI element. Every concrete element embeds one as its `base` field."""
+@inline ui_instance(element::JulGame.IUIElement) = getfield(element, :base)::UIElementInstance
 
-function Base.getproperty(script::JulGame.IUIElement, property::Symbol)
-    # Check if the relationship exists
-    add_relationship_if_not_exists(script)
+"""Hook run after a property is set. Concrete elements extend it (e.g. TextBox re-renders its text)."""
+on_property_set(::JulGame.IUIElement, ::Symbol) = nothing
 
-    if hasfield(typeof(relationships[script]), property)
-        #println("getproperty from parent: $(property) ")
-        if property == :isHovered && getfield(relationships[script], :isActive) == false
-            return false
-        end
-        return getfield(relationships[script], property)
-    end
+"""Stores a value in a field of the concrete element. Concrete elements extend it for fields that need more than a plain store (e.g. UIImage reloads its image when `path` is set)."""
+set_element_field!(element::JulGame.IUIElement, property::Symbol, value) = JulGame.set_field_converted!(element, property, value)
 
-    #println("getproperty from child: $(property) ")
-    try
-        return getfield(script, property)
-    catch e
-        @warn "Error getting property $(property) for $(script): $(e)"
-        Base.show_backtrace(stderr, catch_backtrace())
-        return nothing
-    end
+# The hooks above have a method per element type. For an element only known as `IUIElement`, dispatch has to go through
+# `JulGame.dispatch`, which `juliac --trim` can see through; for a concrete element a direct call is enough.
+@inline function notify_property_set(element::T, property::Symbol) where {T <: JulGame.IUIElement}
+    isconcretetype(T) && return on_property_set(element, property)
+    return JulGame.dispatch(on_property_set, element, property)
 end
 
-function Base.setproperty!(script::JulGame.IUIElement, property::Symbol, value)
-    add_relationship_if_not_exists(script)
+@inline function assign_element_field!(element::T, property::Symbol, value) where {T <: JulGame.IUIElement}
+    isconcretetype(T) && return set_element_field!(element, property, value)
+    return JulGame.dispatch(set_element_field!, element, property, value)
+end
 
-    if hasfield(typeof(relationships[script]), property) # this is the child type TextBox, Rectangle, etc
-        #println("setproperty! from parent: $(property) ")
-        if property == :isHovered
-            inst = relationships[script]
+# Fields of `UIElementInstance` are forwarded to `base`; all others live on the concrete element.
+# A concrete element reads the field directly. An element known only as `IUIElement` (or `Union{Nothing, IUIElement}`)
+# goes through a switch, which is what `juliac --trim` can resolve.
+@generated function _ui_getproperty(erased::JulGame.ErasedTarget, ::Val{property}) where {property}
+    field = QuoteNode(property)
+    body = :(error("no UI element has a field " * $(string(property))))
+    subtypes = reverse(JulGame.concrete_subtypes(JulGame.IUIElement))
+    if property === :isHovered
+        for subtype in subtypes
+            body = Expr(:if, :(erased.value isa $subtype),
+                :(let inst = getfield(erased.value::$subtype, :base)::UIElementInstance
+                    getfield(inst, :isActive) ? getfield(inst, :isHovered) : false
+                  end),
+                body)
+        end
+    elseif hasfield(UIElementInstance, property)
+        for subtype in subtypes
+            body = Expr(:if, :(erased.value isa $subtype),
+                :(getfield(getfield(erased.value::$subtype, :base)::UIElementInstance, $field)),
+                body)
+        end
+    else
+        for subtype in subtypes
+            hasfield(subtype, property) || continue
+            body = Expr(:if, :(erased.value isa $subtype), :(getfield(erased.value::$subtype, $field)), body)
+        end
+    end
+    return body
+end
+
+Base.@constprop :aggressive @inline function Base.getproperty(element::JulGame.IUIElement, property::Symbol)
+    if isconcretetype(typeof(element))
+        if hasfield(UIElementInstance, property)
+            inst = getfield(element, :base)::UIElementInstance
+            if property === :isHovered && !getfield(inst, :isActive)
+                return false
+            end
+            return getfield(inst, property)
+        end
+        return getfield(element, property)
+    end
+    return _ui_getproperty(JulGame.ErasedTarget(element), Val(property))
+end
+
+Base.@constprop :aggressive @inline function Base.getproperty(element::Union{Nothing, JulGame.IUIElement}, property::Symbol)
+    return getproperty(element::JulGame.IUIElement, property)
+end
+
+Base.@constprop :aggressive @inline function Base.setproperty!(element::Union{Nothing, JulGame.IUIElement}, property::Symbol, value)
+    setproperty!(element::JulGame.IUIElement, property, value)
+    return value
+end
+
+# The setter is too big to inline, and a call that is not inlined is only resolved by `juliac --trim` when the element's type
+# is concrete. So `setproperty!` stays small and goes through `JulGame.dispatch`, which reaches the worker for each concrete type.
+Base.@constprop :aggressive @inline function Base.setproperty!(element::JulGame.IUIElement, property::Symbol, value)
+    JulGame.dispatch_over_subtypes(set_ui_property!, Val{JulGame.IUIElement}(), JulGame.ErasedTarget(element), property, value)
+    return value
+end
+
+function set_ui_property!(element::JulGame.IUIElement, property::Symbol, value)
+    if hasfield(UIElementInstance, property)
+        inst = ui_instance(element)
+        if property === :isHovered
             prev = getfield(inst, :isHovered)
-            setfield!(inst, property, value)
+            setfield!(inst, property, convert(Bool, value))
             if prev != value
-                UI.handle_hover_event(script, value)
+                UI.handle_hover_event(element, value)
             end
         else
-            setfield!(relationships[script], property, value)
+            JulGame.set_field_converted!(inst, property, value)
         end
-    else # this is the parent type UIElement
-        #println("setproperty! from child: $(property) ")
-        setfield!(script, property, value)
+    else
+        assign_element_field!(element, property, value)
     end
-
-
-    if contains("$(typeof(script))", "TextBox")
-        @debug "rerendering text for $(script)"
-        if property == :text || property == :isActive || property == :textColor || property == :maxLineWidth || property == :wrapWords || property == :fontSize || property == :color
-            #= if s == :text && length(x) == 0
-                setfield!(this, s, " ")# prevents segfault when text is empty
-            end =#
-            if script.isConstructed
-                @debug("rerendering text for $(script.name) because of $(property) = $(value)")
-                UI.rerender_text(script) # this line MUST stay inside the if for specific fields as we can't call this on fields that are used in this function
-            end
-        end
-    end
-end
-
-function add_relationship_if_not_exists(script::JulGame.IUIElement)
-    if !haskey(relationships, script)
-        #println("Adding relationship for $(script)")
-        relationships[script] = UIElementInstance()
-        return
-    end
-    #println("Relationship already exists for $(script)")
-end
-
-function delete_relationship(script::JulGame.IUIElement)
-    if haskey(relationships, script)
-        delete!(relationships, script)
-    end
+    notify_property_set(element, property)
+    return value
 end
 
 function UI.set_color(this::JulGame.IUIElement; r::Int=255, g::Int=255, b::Int=255, a::Int=255)
@@ -124,24 +150,27 @@ function UI.set_color(this::JulGame.IUIElement; r::Int=255, g::Int=255, b::Int=2
 end
 
 function UI.align_to_anchor(this::JulGame.IUIElement)
-    if MAIN.scene.camera === nothing
+    if JulGame.main_loop().scene.camera === nothing
         @debug "No camera found in scene"
         return
     end
 
-    size = MAIN.scene.camera.size
+    size = JulGame.main_loop().scene.camera.size
     parent_pos = Math.Vector2(0, 0)
-    if this.parent !== nothing 
-        if isa(this.parent, JulGame.IUIElement)
-            size = this.parent.size
-            parent_pos = this.parent.position
-        else 
-            if this.parent.lastRenderedScreenSize === nothing || this.parent.lastRenderedScreenPosition === nothing
+    parent = this.parent # local copy so the type checks below narrow it
+    if parent !== nothing 
+        if isa(parent, JulGame.IUIElement)
+            size = parent.size
+            parent_pos = parent.position
+        elseif isa(parent, JulGame.ISprite)
+            lastSize = parent.lastRenderedScreenSize
+            lastPosition = parent.lastRenderedScreenPosition
+            if lastSize === nothing || lastPosition === nothing
                 @debug "No last rendered screen size or position found for parent of $(this.name)"
                 return
             end
-            size = this.parent.lastRenderedScreenSize
-            parent_pos = this.parent.lastRenderedScreenPosition
+            size = lastSize
+            parent_pos = lastPosition
         end
     end
 
@@ -217,31 +246,33 @@ function UI.align_to_anchor(this::JulGame.IUIElement)
     end
 end
 
-function UI.add_hover_enter_event(this::JulGame.IUIElement, event)
-    push!(this.hoverEnterEvents, event)
+# Inlined so that a call on an element only known as `IUIElement` is resolved by `juliac --trim`.
+# Build the callback directly. `push!` into `Vector{ClickCallback}` would `convert`, which trim misses.
+@inline function UI.add_click_event(this::JulGame.IUIElement, event::C) where {C}
+    push!(this.clickEvents, event isa JulGame.ClickCallback ? event : JulGame.ClickCallback(event))
 end
 
-function UI.add_hover_exit_event(this::JulGame.IUIElement, event)
-    push!(this.hoverExitEvents, event)
+@inline function UI.add_hover_enter_event(this::JulGame.IUIElement, event::C) where {C}
+    push!(this.hoverEnterEvents, event isa JulGame.HoverCallback ? event : JulGame.HoverCallback(event))
 end
 
-function UI.handle_event(this::Union{JulGame.IUIElement, JulGame.IEntity}, evt, x, y)
-    isScreenButton = "$(split(string(typeof(this)), ".")[end])" == "ScreenButton"
+@inline function UI.add_hover_exit_event(this::JulGame.IUIElement, event::C) where {C}
+    push!(this.hoverExitEvents, event isa JulGame.HoverCallback ? event : JulGame.HoverCallback(event))
+end
+
+function UI.handle_event(@nospecialize(this::Union{JulGame.IUIElement, JulGame.IEntity}), evt, x, y)
     if evt.type == evt.type == SDL2.SDL_MOUSEBUTTONDOWN
-        if isScreenButton
+        if this isa ScreenButtonModule.ScreenButton
             this.currentTexture = this.buttonDownTexture
         end
     elseif evt.type == SDL2.SDL_MOUSEBUTTONUP
         @debug "Mouse button up at $(x), $(y)"
-        if isScreenButton
+        if this isa ScreenButtonModule.ScreenButton
             this.currentTexture = this.buttonUpTexture
         end
+        event = ClickEvent(evt, Int32(round(x)), Int32(round(y)))
         for eventToCall in this.clickEvents
-            try
-                Base.invokelatest(eventToCall,(evt = evt, x = x, y = y))
-            catch e
-                Base.invokelatest(eventToCall)
-            end
+            eventToCall(event)
         end
     elseif evt.type == SDL2.SDL_MOUSEMOTION
         if this.isHovered == false
@@ -253,12 +284,7 @@ end
 function UI.handle_hover_event(this::JulGame.IUIElement, isEntering::Bool)
     events = isEntering ? this.hoverEnterEvents : this.hoverExitEvents
     for event in events
-        try
-            Base.invokelatest(event)
-        catch e
-            @error "Error calling hover event: $(e)"
-            Base.show_backtrace(stdout, catch_backtrace())
-        end
+        event()
     end
     key = isEntering ? :hover_dispatch_enter_invocations : :hover_dispatch_exit_invocations
 end

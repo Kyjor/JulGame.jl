@@ -1,30 +1,32 @@
 name = "JulGameEditor"
 uuid = "9cd31ca0-29e7-4e0e-a29b-ce588029d569"
+version = "0.1.0"
 authors = ["Kyjor <kyjordev@gmail.com>"]
 repo = "https://github.com/Kyjor/JulGame.jl.git"
-version = "0.1.0"
 
 [deps]
 CImGui = "5d785b6c-b76f-510e-a07c-3070796c7e87"
 Dates = "ade2ca70-3891-5945-98fb-dc099432e06a"
 FileWatching = "7b1f6079-737a-58dc-b8bc-7a2ca5c1b5ee"
-JulGame = "4850f9bb-d191-4a1e-9f97-ee64062927c3"
 JSON3 = "0f8b85d8-7281-11e9-16c2-39a750bddbf1"
+JulGame = "4850f9bb-d191-4a1e-9f97-ee64062927c3"
 NativeFileDialog = "e1fe445b-aa65-4df4-81c1-2041507f0fd4"
+Printf = "de0858da-6303-5e67-8744-51eddeeeb8d7"
 SimpleDirectMediaLayer = "98e33af6-2ee5-5afd-9e75-cbc738b767c4"
 UUIDs = "cf7118a7-6976-5b1a-9a39-7adc72f591a4"
 
 [sources]
-JulGame = {path = "../../../"}
+JulGame = {path = "../../.."}
 SimpleDirectMediaLayer = {url = "https://github.com/Kyjor/SimpleDirectMediaLayer.jl"}
 
 [compat]
-# add CImGui@2.0.0
-CImGui = "2.0.0"
+# 9.1 changed AddRect's argument order. 9.1.2 and 10 require CEnum 0.5, and SimpleDirectMediaLayer 0.5 only allows CEnum 0.4.
+CImGui = "~9.1.1"
 FileWatching = "1.11.0"
 JSON3 = "1"
+Printf = "1"
 SimpleDirectMediaLayer = "0.5"
-julia = "1.9"
+julia = "1.10"
 
 [extras]
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"

@@ -78,9 +78,9 @@ export function createScript(name: string): unknown {
     return script;
 }
 
-export function initializeScript(script: unknown, ...args: unknown[]): void {
+export function initializeScript(script: unknown, ...args: unknown[]): unknown {
     const hooks = registry.get(getScriptName(script));
-    hooks?.initialize?.(script, ...args);
+    return hooks?.initialize?.(script, ...args);
 }
 
 export function updateScript(script: unknown, deltaTime: number): void {

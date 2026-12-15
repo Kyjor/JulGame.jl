@@ -6,6 +6,8 @@ import { Component_draw } from "../../../_generated/src/engine/Component/Sprite"
 import { JulGame_update } from "../../../_generated/src/engine/Entity";
 import { tickCoroutines } from "./coroutineRuntime";
 import { flushPendingImageFetches } from "./memfsImage";
+import { pumpDeferredSoundLoads } from "./memfsAudio";
+import { pumpScenePreload } from "./scenePreload";
 import { manageAllImmediateComponents } from "./immediateUiRuntime";
 import { callQueuedRender, takeQueuedRenders, type QueuedRender } from "./renderQueue";
 import { flushUiDrawProfile } from "./uiDrawProfile";
@@ -51,6 +53,13 @@ type JulGameGlobals = {
 let lastFrameMs = 0;
 let lastPerfMs = 0;
 let sceneUiInitialized = false;
+
+/** Scene loads skip game frames. Stamp the clock so the next frame is one slice, not the whole load. */
+export function anchorFrameClock(): void {
+    const ticks = (globalThis as { JulGameSdl?: { glue_SDL_GetTicks?: () => number } }).JulGameSdl?.glue_SDL_GetTicks;
+    lastFrameMs = typeof ticks === "function" ? ticks() : performance.now();
+    lastPerfMs = performance.now();
+}
 
 export function resetSceneUiInitialization(): void {
     sceneUiInitialized = false;
@@ -149,7 +158,21 @@ export function runGameFrame(editorMode = false): void {
     const perfDelta = lastPerfMs === 0 ? 0 : (perfNow - lastPerfMs) / 1000;
     lastFrameMs = nowMs;
     lastPerfMs = perfNow;
-    const deltaTime = Math.max(sdlDelta, perfDelta);
+    const rawDelta = Math.max(sdlDelta, perfDelta);
+    // The settings slider lives on the data manager. Apply it once here so every
+    // timer and animation follows it. Scripts must not multiply it a second time.
+    let gameSpeed = 1;
+    try {
+        const speed = Number(
+            (jg as { UserGlobals?: { Module?: { get_data_manager?: () => { game_speed_multiplier?: number } } } })
+                .UserGlobals?.Module?.get_data_manager?.()?.game_speed_multiplier,
+        );
+        if (Number.isFinite(speed) && speed > 0) gameSpeed = speed;
+    } catch {
+        gameSpeed = 1;
+    }
+    // A scene load can block longer than a frame. Don't fast-forward the wipe or the map on the first frame back.
+    const deltaTime = Math.min(rawDelta, 0.05) * gameSpeed;
     jg.DELTA_TIME = deltaTime;
     jg.FrameCount = (jg.FrameCount ?? 0) + 1;
 
@@ -221,6 +244,7 @@ export function runGameFrame(editorMode = false): void {
         }
     }
     mark("sprites");
+    pumpDeferredSoundLoads();
 
     let uiDrawStats: UiDrawStats | undefined = undefined;
     const g = globalThis as { __JULGAME_PROFILE_UI_DRAW?: boolean };
@@ -247,6 +271,7 @@ export function runGameFrame(editorMode = false): void {
     }
 
     (api.glue_SDL_RenderPresent as () => void)();
+    pumpScenePreload();
     mark("end");
 
     const total = marks.end - marks.start;

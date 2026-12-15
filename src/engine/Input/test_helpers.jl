@@ -9,8 +9,8 @@
                  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
                  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]
 
-     # Convert the vector to a tuple of size 56
-    ntuple_data = Tuple(data)
+    # `ntuple(f, ::Int)` is an open tuple. `Val(56)` builds NTuple{56,UInt8}, which SDL_Event accepts.
+    ntuple_data = ntuple(_ -> UInt8(0), Val(56))
 
     # Allocate memory for the SDL_Event struct itself
     ptr_event = Ptr{SDL2.SDL_Event}(Libc.malloc(sizeof(SDL2.SDL_Event)))  # Allocate memory for SDL_Event struct
@@ -115,7 +115,7 @@ function simulate_mouse_click(this::Input, window::Ptr{SDL2.SDL_Window}, x::Numb
 end
 
 function simulate_mouse_click(x::Number, y::Number)
-    simulate_mouse_click(MAIN.input, MAIN.windowManager.window, x, y)
+    simulate_mouse_click(JulGame.main_loop().input, JulGame.main_loop().windowManager.window, x, y)
 end
 
 function lift_mouse_after_simulated_click(this)
@@ -151,7 +151,7 @@ function lift_mouse_after_simulated_click(this)
 end
 
 function lift_mouse_after_simulated_click()
-    lift_mouse_after_simulated_click(MAIN.input)
+    lift_mouse_after_simulated_click(JulGame.main_loop().input)
 end
 
 function simulate_key_press(this::Input, key::String)
@@ -183,5 +183,5 @@ function simulate_key_press(this::Input, key::String)
 end
 
 function simulate_key_press(key::String)
-    simulate_key_press(MAIN.input, key)
+    simulate_key_press(JulGame.main_loop().input, key)
 end

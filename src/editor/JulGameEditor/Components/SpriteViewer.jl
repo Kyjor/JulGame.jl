@@ -99,7 +99,7 @@ function show_animation_window(frame_name, window_info, my_tex_id, my_tex_w, my_
         end
 
         # Draw image that is being inspected
-        CImGui.AddImage(draw_list, my_tex_id, ImVec2(origin.x + canvas_p0.x, origin.y + canvas_p0.y), ImVec2(origin.x + (my_tex_w * window_info[]["zoom_level"][]) + canvas_p0.x, origin.y + (my_tex_h * window_info[]["zoom_level"][]) + canvas_p0.y), ImVec2(0,0), ImVec2(1,1), IM_COL32(255,255,255,255))
+        CImGui.AddImage(draw_list, sdl_imgui_tex(my_tex_id), ImVec2(origin.x + canvas_p0.x, origin.y + canvas_p0.y), ImVec2(origin.x + (my_tex_w * window_info[]["zoom_level"][]) + canvas_p0.x, origin.y + (my_tex_h * window_info[]["zoom_level"][]) + canvas_p0.y), ImVec2(0,0), ImVec2(1,1), IM_COL32(255,255,255,255))
 
         # Draw squares with add rect 
         for n in 1:2:length(window_info[]["points"][])-1
@@ -147,7 +147,7 @@ function show_image_with_hover_preview(my_tex_id, my_tex_w, my_tex_h, crop)
 
     # CImGui.Text("$(my_tex_w)x$(my_tex_h)")
     pos = CImGui.GetCursorScreenPos()
-    CImGui.Image(my_tex_id, ImVec2(my_tex_w, my_tex_h), (u1,v1), (u2,v2), (255,255,255,255), (255,255,255,128))
+    CImGui.ImageWithBg(sdl_imgui_tex(my_tex_id), ImVec2(my_tex_w, my_tex_h), (u1,v1), (u2,v2), (1, 1, 1, 0.5), (1, 1, 1, 1))
     if CImGui.IsItemHovered() && unsafe_load(io.KeyShift)
         CImGui.BeginTooltip()
         region_sz = min(32.0, min(my_tex_w, my_tex_h))
@@ -170,7 +170,7 @@ function show_image_with_hover_preview(my_tex_id, my_tex_w, my_tex_h, crop)
             uv0 = (u1,v1)
             uv1 = (u2,v2)
         end
-        CImGui.Image(my_tex_id, ImVec2(region_sz * zoom, region_sz * zoom), uv0, uv1, (255,255,255,255), (255,255,255,128))
+        CImGui.ImageWithBg(sdl_imgui_tex(my_tex_id), ImVec2(region_sz * zoom, region_sz * zoom), uv0, uv1, (1, 1, 1, 0.5), (1, 1, 1, 1))
         CImGui.EndTooltip()
     end
     CImGui.SameLine()
@@ -202,7 +202,7 @@ function show_image_animation_with_hover_preview(animator, animation, currentRen
     end
 
     pos = CImGui.GetCursorScreenPos()
-    CImGui.Image(my_tex_id, ImVec2(my_tex_w, my_tex_h), (u1,v1), (u2,v2), (255,255,255,255), (255,255,255,128))
+    CImGui.ImageWithBg(sdl_imgui_tex(my_tex_id), ImVec2(my_tex_w, my_tex_h), (u1,v1), (u2,v2), (1, 1, 1, 0.5), (1, 1, 1, 1))
     if CImGui.IsItemHovered() && unsafe_load(io.KeyShift)
         crop = get_next_frame(animator_preview_dict_info, animation, currentRenderTime)
         
@@ -241,7 +241,7 @@ function show_image_animation_with_hover_preview(animator, animation, currentRen
                 uv0 = (u1,v1)
                 uv1 = (u2,v2)
             end
-            CImGui.Image(my_tex_id, ImVec2(region_sz * zoom, region_sz * zoom), uv0, uv1, (255,255,255,255), (255,255,255,128))
+            CImGui.ImageWithBg(sdl_imgui_tex(my_tex_id), ImVec2(region_sz * zoom, region_sz * zoom), uv0, uv1, (1, 1, 1, 0.5), (1, 1, 1, 1))
         CImGui.EndTooltip()
     end
     CImGui.SameLine()

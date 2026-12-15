@@ -45,7 +45,7 @@ function show_scene_window(main, scene_tex_id, scrolling, zoom_level, duplicatio
     try
         # Set tint color based on play mode
         tint_color = JulGame.IS_EDITOR_PLAY_MODE ? IM_COL32(255, 255, 255, 255) : IM_COL32(255, 255, 255, 255)
-        CImGui.AddImage(draw_list, scene_tex_id, canvas_p0, canvas_p1, ImVec2(0,0), ImVec2(1,1), tint_color)
+        CImGui.AddImage(draw_list, sdl_imgui_tex(scene_tex_id), canvas_p0, canvas_p1, ImVec2(0,0), ImVec2(1,1), tint_color)
     catch
     end
     CImGui.AddRect(draw_list, canvas_p0, canvas_p1, IM_COL32(255, 255, 255, 255))
@@ -58,8 +58,7 @@ function show_scene_window(main, scene_tex_id, scrolling, zoom_level, duplicatio
                      ImVec2(canvas_p0.x - border_thickness, canvas_p0.y - border_thickness), 
                      ImVec2(canvas_p1.x + border_thickness, canvas_p1.y + border_thickness), 
                      IM_COL32(255, 50, 50, 255), 
-                     0.0,  # rounding 
-                     0,    # flags
+                     0.0,
                      border_thickness)
                      
         # Add a "PLAY MODE" text indicator in a semi-transparent box at the top
@@ -795,7 +794,6 @@ function draw_camera_debug_outline(draw_list, canvas_p0, camPos, zoom_level, cam
         CImGui.ImVec2(screen_pos.x + screen_size.x, screen_pos.y + screen_size.y),
         camera_color,
         0.0,
-        CImGui.ImDrawFlags_None,
         2.0
     )
     
@@ -867,7 +865,7 @@ function render_ui_element_in_world_space(ui_element, draw_list, screen_pos, scr
         if ui_element.texture != C_NULL
             CImGui.AddImage(
                 draw_list,
-                ui_element.texture,
+                sdl_imgui_tex(ui_element.texture),
                 CImGui.ImVec2(screen_pos.x, screen_pos.y),
                 CImGui.ImVec2(screen_pos.x + screen_size.x, screen_pos.y + screen_size.y),
                 CImGui.ImVec2(0, 0),
@@ -899,7 +897,7 @@ function render_ui_element_in_world_space(ui_element, draw_list, screen_pos, scr
         if ui_element.currentTexture != C_NULL
             CImGui.AddImage(
                 draw_list,
-                ui_element.currentTexture,
+                sdl_imgui_tex(ui_element.currentTexture),
                 CImGui.ImVec2(screen_pos.x, screen_pos.y),
                 CImGui.ImVec2(screen_pos.x + screen_size.x, screen_pos.y + screen_size.y),
                 CImGui.ImVec2(0, 0),
@@ -923,7 +921,6 @@ function render_ui_element_in_world_space(ui_element, draw_list, screen_pos, scr
                 CImGui.ImVec2(screen_pos.x + screen_size.x, screen_pos.y + screen_size.y),
                 border_color,
                 0.0,
-                CImGui.ImDrawFlags_None,
                 1.0
             )
         end
@@ -936,7 +933,7 @@ function render_ui_element_in_world_space(ui_element, draw_list, screen_pos, scr
             
             CImGui.AddImage(
                 draw_list,
-                ui_element.textTexture,
+                sdl_imgui_tex(ui_element.textTexture),
                 CImGui.ImVec2(text_x, text_y),
                 CImGui.ImVec2(text_x + ui_element.textSize.x, text_y + ui_element.textSize.y),
                 CImGui.ImVec2(0, 0),
@@ -977,7 +974,6 @@ function render_ui_element_in_world_space(ui_element, draw_list, screen_pos, scr
                 CImGui.ImVec2(screen_pos.x + screen_size.x, screen_pos.y + screen_size.y),
                 color,
                 Float32(ui_element.borderRadius),
-                CImGui.ImDrawFlags_None,
                 Float32(ui_element.borderWidth)
             )
         end
@@ -1007,7 +1003,6 @@ function render_ui_element_in_world_space(ui_element, draw_list, screen_pos, scr
             CImGui.ImVec2(screen_pos.x + screen_size.x, screen_pos.y + screen_size.y),
             border_color,
             0.0,
-            CImGui.ImDrawFlags_None,
             1.0
         )
         
@@ -1015,7 +1010,7 @@ function render_ui_element_in_world_space(ui_element, draw_list, screen_pos, scr
         if ui_element.textTexture != C_NULL
             CImGui.AddImage(
                 draw_list,
-                ui_element.textTexture,
+                sdl_imgui_tex(ui_element.textTexture),
                 CImGui.ImVec2(screen_pos.x, screen_pos.y),
                 CImGui.ImVec2(screen_pos.x + screen_size.x, screen_pos.y + screen_size.y),
                 CImGui.ImVec2(0, 0),
@@ -1041,7 +1036,6 @@ function render_ui_element_in_world_space(ui_element, draw_list, screen_pos, scr
             CImGui.ImVec2(screen_pos.x + screen_size.x, screen_pos.y + screen_size.y),
             border_color,
             0.0,
-            CImGui.ImDrawFlags_None,
             2.0
         )
     end

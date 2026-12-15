@@ -23,11 +23,12 @@ include("structs.jl")
 #endif
 # TODO: END
 
-function ImGui_ImplSDL2_SetClipboardText(user_data::Ptr{Cvoid}, text::Ptr{Cchar})
+function ImGui_ImplSDL2_SetClipboardText(::Ptr{Cvoid}, text::Ptr{Cchar})
     SDL2.SDL_SetClipboardText(text)
+    return
 end
 
-function ImGui_ImplSDL2_GetClipboardText(user_data::Ptr{Cvoid})::Ptr{Cchar}
+function ImGui_ImplSDL2_GetClipboardText(::Ptr{Cvoid})::Ptr{Cchar}
     bd = ImGui_ImplSDL2_GetBackendData()
     if (bd.ClipboardTextData != C_NULL && bd.ClipboardTextData !== nothing)
         SDL2.SDL_free(bd.ClipboardTextData)
@@ -44,7 +45,7 @@ end
 #         float InputLineHeight;
 #         ImGuiID ViewportId;
 #     };
-function ImGui_ImplSDL2_PlatformSetImeData(data::Ptr{CImGui.ImGuiPlatformImeData})
+function ImGui_ImplSDL2_PlatformSetImeData(::Ptr{Cvoid}, ::Ptr{CImGui.ImGuiViewport}, data::Ptr{CImGui.ImGuiPlatformImeData})
     want_visible = unsafe_load(Ptr{Bool}(data + offsetof(CImGui.ImGuiPlatformImeData, Val(:WantVisible))))
     input_pos = unsafe_load(Ptr{CImGui.ImVec2}(data + 8))#offsetof(CImGui.ImGuiPlatformImeData, Val(:InputPos))))
     input_line_height = unsafe_load(Ptr{Float32}(data + 12))#offsetof(CImGui.ImGuiPlatformImeData, Val(:InputLineHeight))))
@@ -97,7 +98,7 @@ function ImGui_ImplSDL2_Init(window::Ptr{SDL2.SDL_Window}, renderer::Ptr{SDL2.SD
     end
 
     clipboard_text_data_ptr = Libc.malloc(sizeof(Cchar))
-    mouse_last_cursor_ptr = Libc.malloc(sizeof(SDL2.SDL_Cursor))
+    # Cache of the SDL cursor currently installed. The owned cursors live in MouseCursors.
     mouse_cursors = (
         SDL2.SDL_CreateSystemCursor(SDL2.SDL_SYSTEM_CURSOR_ARROW),
         SDL2.SDL_CreateSystemCursor(SDL2.SDL_SYSTEM_CURSOR_IBEAM),
@@ -107,6 +108,8 @@ function ImGui_ImplSDL2_Init(window::Ptr{SDL2.SDL_Window}, renderer::Ptr{SDL2.SD
         SDL2.SDL_CreateSystemCursor(SDL2.SDL_SYSTEM_CURSOR_SIZENESW),
         SDL2.SDL_CreateSystemCursor(SDL2.SDL_SYSTEM_CURSOR_SIZENWSE),
         SDL2.SDL_CreateSystemCursor(SDL2.SDL_SYSTEM_CURSOR_HAND),
+        SDL2.SDL_CreateSystemCursor(SDL2.SDL_SYSTEM_CURSOR_WAIT),
+        SDL2.SDL_CreateSystemCursor(SDL2.SDL_SYSTEM_CURSOR_WAITARROW),
         SDL2.SDL_CreateSystemCursor(SDL2.SDL_SYSTEM_CURSOR_NO)
     )
  
@@ -121,7 +124,7 @@ function ImGui_ImplSDL2_Init(window::Ptr{SDL2.SDL_Window}, renderer::Ptr{SDL2.SD
         UInt32(0),
         Int32(0),
         mouse_cursors,
-        mouse_last_cursor_ptr,
+        C_NULL,
         Int32(0),
         false,
         false,
@@ -154,11 +157,11 @@ function ImGui_ImplSDL2_Init(window::Ptr{SDL2.SDL_Window}, renderer::Ptr{SDL2.SD
         end
     end
     # set clipboard
-    platform_io = CImGui.igGetPlatformIO()
-    io.SetClipboardTextFn = @cfunction(ImGui_ImplSDL2_SetClipboardText, Int32, (Ptr{Cvoid}, Ptr{Cchar}))
-    io.GetClipboardTextFn = @cfunction(ImGui_ImplSDL2_GetClipboardText, Ptr{Cchar}, (Ptr{Cvoid},))
-    io.ClipboardUserData = C_NULL
-    io.SetPlatformImeDataFn = @cfunction(ImGui_ImplSDL2_PlatformSetImeData, Cvoid, (Ptr{CImGui.ImGuiPlatformImeData},))
+    platform_io = CImGui.GetPlatformIO()
+    platform_io.Platform_SetClipboardTextFn = @cfunction(ImGui_ImplSDL2_SetClipboardText, Cvoid, (Ptr{Cvoid}, Ptr{Cchar}))
+    platform_io.Platform_GetClipboardTextFn = @cfunction(ImGui_ImplSDL2_GetClipboardText, Ptr{Cchar}, (Ptr{Cvoid},))
+    platform_io.Platform_ClipboardUserData = C_NULL
+    platform_io.Platform_SetImeDataFn = @cfunction(ImGui_ImplSDL2_PlatformSetImeData, Cvoid, (Ptr{Cvoid}, Ptr{CImGui.ImGuiViewport}, Ptr{CImGui.ImGuiPlatformImeData}))
 
     #ifdef __EMSCRIPTEN__
     #platform_io.Platform_OpenInShellFn = [](ImGuiContext*, const char* url) { ImGui_ImplSDL2_EmscriptenOpenURL(url); return true; };
@@ -171,12 +174,10 @@ function ImGui_ImplSDL2_Init(window::Ptr{SDL2.SDL_Window}, renderer::Ptr{SDL2.SD
     bd.WantUpdateGamepadsList = true
         
     
-    # Set platform dependent data in viewport
-    # Our mouse update function expect PlatformHandle to be filled for the main viewport
-    main_viewport::Ptr{CImGui.ImGuiViewport} = CImGui.igGetMainViewport()
-    handle_ptr = Ptr{UInt32}(Libc.malloc(sizeof(UInt32)))
-    unsafe_store!(handle_ptr, bd.WindowID)
-    main_viewport.PlatformHandle = handle_ptr
+    # Set platform dependent data in viewport.
+    # CImGui's getproperty on Ptr{ImGuiViewport} returns the address of the field, so this is not a block we allocated.
+    main_viewport::Ptr{CImGui.ImGuiViewport} = CImGui.GetMainViewport()
+    main_viewport.PlatformHandle = Ptr{Cvoid}(window)
     main_viewport.PlatformHandleRaw = C_NULL
     # SDL_SysWMinfo info;
     # SDL_VERSION(&info.version);
@@ -211,6 +212,27 @@ function ImGui_ImplSDL2_Init(window::Ptr{SDL2.SDL_Window}, renderer::Ptr{SDL2.SD
     #end
     
     return true
+end
+
+function ImGui_ImplSDL2_Shutdown()
+    bd = ImGui_ImplSDL2_GetBackendData()
+    bd == C_NULL && return
+    io = CImGui.GetIO()
+
+    CImGui.DestroyPlatformWindows()
+
+    for cursor in bd.MouseCursors
+        cursor != C_NULL && SDL2.SDL_FreeCursor(cursor)
+    end
+    bd.ClipboardTextData != C_NULL && Libc.free(bd.ClipboardTextData)
+    # MouseLastCursor aliases an entry in MouseCursors, which SDL_FreeCursor already released.
+    # PlatformHandle is the SDL window, owned by the editor, not this backend.
+
+    io.BackendPlatformName = C_NULL
+    io.BackendPlatformUserData = C_NULL
+    io.BackendFlags = unsafe_load(io.BackendFlags) & ~(CImGui.ImGuiBackendFlags_HasMouseCursors | CImGui.ImGuiBackendFlags_HasSetMousePos)
+    CImGui.ImGuiPlatformIO_ClearPlatformHandlers(CImGui.GetPlatformIO())
+    Libc.free(bd)
 end
 
 # // Backend data stored in io.BackendPlatformUserData to allow support for multiple Dear ImGui contexts
@@ -422,7 +444,7 @@ end
 
 function ImGui_ImplSDL2_GetViewportForWindowID(window_id::UInt32)::Ptr{CImGui.ImGuiViewport}
     bd = ImGui_ImplSDL2_GetBackendData()
-    return (window_id == bd.WindowID) ? CImGui.igGetMainViewport() : Ptr{CImGui.ImGuiViewport}(C_NULL)
+    return (window_id == bd.WindowID) ? CImGui.GetMainViewport() : Ptr{CImGui.ImGuiViewport}(C_NULL)
 end
 
 # You can read the io.WantCaptureMouse, io.WantCaptureKeyboard flags to tell if dear imgui wants to use your inputs.

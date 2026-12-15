@@ -5,7 +5,6 @@ module Editor
     using CImGui.CSyntax
     using CImGui.CSyntax.CStatic
     using CImGui: ImVec2, ImVec4, IM_COL32, ImS32, ImU32, ImS64, ImU64
-    using CImGui.CImGui
     using Dates
     using JulGame: Component, MainLoopModule, Math, SceneLoaderModule, SDL2, UI
     using NativeFileDialog
@@ -20,28 +19,46 @@ module Editor
     include(joinpath(@__DIR__, "Constants.jl"))
     include(joinpath("..","..","utils","Macros.jl"))
 
-    include.(filter(contains(r".jl$"), readdir(joinpath(@__DIR__, "ImGuiSDLBackend"); join=true)))
-    
-    # Components includes (contains the ConfirmationModal used for all confirmation dialogs)
-    include.(filter(contains(r".jl$"), readdir(joinpath(@__DIR__, "Components"); join=true)))
-    include(joinpath(@__DIR__, "Components", "Inspector", "Inspector.jl"))
+    # structs.jl is included by imgui_impl_sdl2.jl.
+    include(joinpath(@__DIR__, "ImGuiSDLBackend", "imgui_impl_sdl2.jl"))
+    include(joinpath(@__DIR__, "ImGuiSDLBackend", "imgui_impl_sdlrenderer2.jl"))
+
+    # Each file below is included once. Nested files must not include these again.
+    include(joinpath(@__DIR__, "Components", "ConfirmationModal.jl"))
+    include(joinpath(@__DIR__, "Components", "ComponentInputs.jl"))
+    include(joinpath(@__DIR__, "Components", "TextInputs.jl"))
+    include(joinpath(@__DIR__, "Components", "01_ManipulationArrows.jl"))
+    include(joinpath(@__DIR__, "Components", "02_EntityManipulation.jl"))
+    include(joinpath(@__DIR__, "Components", "EntityContextMenu.jl"))
+    include(joinpath(@__DIR__, "Components", "MainMenuBar.jl"))
+    include(joinpath(@__DIR__, "Components", "NewSceneDialog.jl"))
+    include(joinpath(@__DIR__, "Components", "GameViewer.jl"))
+    include(joinpath(@__DIR__, "Components", "SceneViewer.jl"))
+    include(joinpath(@__DIR__, "Components", "SpriteViewer.jl"))
     include(joinpath(@__DIR__, "Components", "Hierarchy", "Hierarchy.jl"))
+    include(joinpath(@__DIR__, "Components", "Inspector", "Inspector.jl"))
     include(joinpath(@__DIR__, "Components", "ImportFile", "ImportFile.jl"))
-    
-    # Include FileExplorer components
+    include(joinpath(@__DIR__, "Components", "FileExplorer", "FileExplorer.jl"))
+    include(joinpath(@__DIR__, "Components", "FileExplorer", "DragDropIntegration.jl"))
+    include(joinpath(@__DIR__, "Components", "FileExplorer", "BatchOperations.jl"))
+    include(joinpath(@__DIR__, "Components", "FileExplorer", "AssetMetadata.jl"))
+    include(joinpath(@__DIR__, "Components", "FileExplorer", "FavoritesAndHistory.jl"))
     include(joinpath(@__DIR__, "Components", "FileExplorer", "FileExplorerIntegration.jl"))
     include(joinpath(@__DIR__, "Components", "FileExplorer", "FileExplorerUI.jl"))
-    
-    # Include FileFinderMenu
     include(joinpath(@__DIR__, "Components", "FileFinderMenu.jl"))
-    
     include(joinpath(@__DIR__, "Components", "SharedDialogs", "SharedDialogs.jl"))
-    
-    include.(filter(contains(r".jl$"), readdir(joinpath(@__DIR__, "Utils"); join=true)))
-    include.(filter(contains(r".jl$"), readdir(joinpath(@__DIR__, "Windows"); join=true)))
-    
-    # Include editor scripts
-    include.(filter(contains(r".jl$"), readdir(joinpath(@__DIR__, "EditorScripts"); join=true)))
+
+    include(joinpath(@__DIR__, "Utils", "FileContents.jl"))
+    include(joinpath(@__DIR__, "Utils", "Utils.jl"))
+    include(joinpath(@__DIR__, "Utils", "SceneUtils.jl"))
+    include(joinpath(@__DIR__, "Utils", "EditorUtils.jl"))
+
+    # CodeEditorWindow.jl is included by CodeEditorModule, into that module.
+    include(joinpath(@__DIR__, "Windows", "DebugWindow.jl"))
+    include(joinpath(@__DIR__, "Windows", "EngineInternalsWindow.jl"))
+    include(joinpath(@__DIR__, "Windows", "GameControls.jl"))
+
+    include(joinpath(@__DIR__, "EditorScripts", "CodeEditorModule.jl"))
     
     if get(ENV, "PRECOMPILE", "false") == "true"
         include("src/additional_precompile.jl")
@@ -221,6 +238,7 @@ module Editor
         
         # Variable to track if hot reload is enabled
         hot_reload_enabled = Ref(true)
+        reload_all_scripts = Ref(false)
         
         # Auto-load the most recent project if there is one
         if !is_test_mode && AUTO_LOAD_LAST_PROJECT
@@ -289,7 +307,7 @@ module Editor
                         CImGui.PushStyleColor(CImGui.ImGuiCol_MenuBarBg, (0.5, 0.1, 0.1, 1.0))
                     end
                     
-                    CImGui.igDockSpaceOverViewport(C_NULL, C_NULL, CImGui.ImGuiDockNodeFlags_PassthruCentralNode, C_NULL) # Creating the "dockspace" that covers the whole window. This allows the child windows to automatically resize.
+                    CImGui.DockSpaceOverViewport(0, C_NULL, CImGui.ImGuiDockNodeFlags_PassthruCentralNode, C_NULL) # Creating the "dockspace" that covers the whole window. This allows the child windows to automatically resize.
                     
                     ################################## RENDER HERE
                     
@@ -321,23 +339,7 @@ module Editor
                         show_file_explorer[] = !show_file_explorer[]
                     end
                     
-                    show_main_menu_bar(events, currentSceneMain, recent_projects)
-                    
-                    # Hot reload toggle in top right corner
-                    CImGui.SetNextWindowPos(ImVec2(unsafe_load(CImGui.GetIO().DisplaySize).x - 200, 25), CImGui.ImGuiCond_Always, ImVec2(1.0, 0.0))
-                    CImGui.SetNextWindowBgAlpha(0.7)
-                    hot_reload_window_flags = CImGui.ImGuiWindowFlags_NoDecoration | 
-                                             CImGui.ImGuiWindowFlags_AlwaysAutoResize | 
-                                             CImGui.ImGuiWindowFlags_NoSavedSettings |
-                                             CImGui.ImGuiWindowFlags_NoFocusOnAppearing |
-                                             CImGui.ImGuiWindowFlags_NoNav
-                    
-                    CImGui.Begin("HotReloadToggle", C_NULL, hot_reload_window_flags)
-                    CImGui.Checkbox("Hot Reload", hot_reload_enabled)
-                    if CImGui.IsItemHovered()
-                        CImGui.SetTooltip("Toggle automatic script reloading when files change")
-                    end
-                    CImGui.End()
+                    show_main_menu_bar(events, currentSceneMain, recent_projects, hot_reload_enabled, reload_all_scripts)
                     
                     ################################# END MAIN MENU BAR
                     if !isPackageCompiled
@@ -831,7 +833,7 @@ module Editor
                                 end
                             end
                             # duplicate selected entity with ctrl+d
-                            if JulGame.InputModule.get_button_held_down(currentSceneMain.input, "LCTRL") && JulGame.InputModule.get_button_pressed(currentSceneMain.input, "D") && currentSceneMain.selectedEntities !== nothing && length(currentSceneMain.selectedEntities) > 0
+                            if JulGame.InputModule.get_button_held_down(currentSceneMain.input, "LCTRL") && !JulGame.InputModule.get_button_held_down(currentSceneMain.input, "LSHIFT") && JulGame.InputModule.get_button_pressed(currentSceneMain.input, "D") && currentSceneMain.selectedEntities !== nothing && length(currentSceneMain.selectedEntities) > 0
                                 for entity in currentSceneMain.selectedEntities
                                     JulGame.duplicate(entity)
                                 end
@@ -930,11 +932,24 @@ module Editor
                     yield()
                 end
 
-                if length(filesToReload[]) > 0 && hot_reload_enabled[]
+                reload_scripts_now = hot_reload_enabled[]
+                if reload_all_scripts[] && JulGame.BasePath != ""
+                    scripts_dir = joinpath(JulGame.BasePath, "scripts")
+                    if isdir(scripts_dir)
+                        for file in filter(endswith(".jl"), readdir(scripts_dir))
+                            push!(filesToReload[], file)
+                        end
+                    end
+                    reload_all_scripts[] = false
+                    reload_scripts_now = true
+                end
+
+                if length(filesToReload[]) > 0 && reload_scripts_now
                     for file in filesToReload[]
                         classname = split(file, ".")[begin]
+                        module_name = nothing
                         try
-                            Base.include(JulGame.ScriptModule, joinpath(JulGame.BasePath, "scripts", file))
+                            module_name = JulGame.SceneBuilderModule.reload_script_module(joinpath(JulGame.BasePath, "scripts", file))
                         catch e
                             @error "Error reloading file: $(file)"
                             @error "Error: $(e)"
@@ -951,7 +966,6 @@ module Editor
                                     if script_name == classname
                                         try 
                                             @debug("reloading script: $(script_name)")
-                                            module_name = getfield(JulGame.ScriptModule, Symbol("$(classname)Module"))
                                             constructor = Base.invokelatest(getfield, module_name, Symbol(script_name)) 
                                             new_script::constructor = Base.invokelatest(constructor)
 
@@ -1015,7 +1029,12 @@ module Editor
             @error "Error in renderloop!" exception=e
             Base.show_backtrace(stderr, catch_backtrace())
         finally
-            #TODO: fix these: ImGui_ImplSDLRenderer2_Shutdown();
+            try
+                ImGui_ImplSDLRenderer2_Shutdown()
+                ImGui_ImplSDL2_Shutdown()
+            catch e
+                @error "Error during ImGui shutdown: $e"
+            end
 
             # Cleanup file explorer system
             try

@@ -13,8 +13,6 @@ using CImGui: ImVec2, ImVec4, IM_COL32
 using Dates
 using JSON3
 
-include("FileExplorer.jl")
-
 """
     Asset metadata structures
 """

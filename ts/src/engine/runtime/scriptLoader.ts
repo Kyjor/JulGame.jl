@@ -15,6 +15,7 @@ import {
     shutdownScript,
     updateScript,
 } from "./scriptRegistry";
+import { yieldMainThread } from "./mainThreadBudget";
 
 export type ScriptRefJson = {
     name: string;
@@ -82,7 +83,7 @@ export function instantiateScripts(entities: Entity[]): void {
     }
 }
 
-export function initializeAllScripts(entities: Entity[]): void {
+export async function initializeAllScripts(entities: Entity[]): Promise<void> {
     const initOrder = (name: string): number => {
         if (name === "User") return 0;
         if (name === "TitleManager") return 1;
@@ -90,6 +91,7 @@ export function initializeAllScripts(entities: Entity[]): void {
     };
     const sorted = [...entities].sort((a, b) => initOrder(a.name) - initOrder(b.name));
 
+    let sliceStarted = performance.now();
     for (const entity of sorted) {
         if (!entity.isActive) {
             continue;
@@ -99,9 +101,16 @@ export function initializeAllScripts(entities: Entity[]): void {
                 continue;
             }
             try {
-                initializeScript(script);
+                const result = initializeScript(script);
+                if (result instanceof Promise) {
+                    await result;
+                }
             } catch (e) {
                 console.error(`scriptLoader: initialize failed on ${entity.name}`, e);
+            }
+            if (performance.now() - sliceStarted >= 10) {
+                await yieldMainThread();
+                sliceStarted = performance.now();
             }
         }
     }

@@ -13,8 +13,10 @@ import {
     type SceneTextBox,
     type StrippedSceneLoadOptions,
 } from "./SceneBuilder";
-import { resetSceneUiInitialization } from "./MainLoop";
+import { anchorFrameClock, resetSceneUiInitialization } from "./MainLoop";
+import { yieldMainThread } from "./mainThreadBudget";
 import { destroyEntity, initializeAllScripts, shutdownAllScripts } from "./scriptLoader";
+import { installScenePreload, noteSceneReady } from "./scenePreload";
 
 type EmMod = { FS?: { mkdirTree: (p: string) => void; writeFile: (p: string, data: Uint8Array) => void } };
 
@@ -41,9 +43,14 @@ export function installStrippedSceneRuntime(config: StrippedSceneRuntime): void 
     const jg = (globalThis as unknown as { JulGame: Record<string, unknown> }).JulGame;
     jg.change_scene = requestChangeScene;
     jg.emscriptenModule = config.emscriptenModule;
+    installScenePreload({
+        scenesBaseUrl: config.scenesBaseUrl,
+        memfsAssetBaseUrl: config.memfsAssetBaseUrl,
+        emscriptenModule: config.emscriptenModule,
+    });
 }
 
-/** Port of `JulGame.change_scene` — sync teardown; load happens on next frame(s). */
+/** Port of `JulGame.change_scene`. Teardown runs on the skipped frames so the wipe can present first. */
 export function requestChangeScene(sceneFileName: string): void {
     if (!runtime) {
         console.warn(`change_scene("${sceneFileName}") — stripped scene runtime not installed`);
@@ -53,23 +60,10 @@ export function requestChangeScene(sceneFileName: string): void {
         MAIN: MainLoopState;
         JulGame: Record<string, unknown>;
     };
-    const main = root.MAIN;
-    const jg = root.JulGame;
-    jg.IS_CHANGING_SCENE = true;
+    root.JulGame.IS_CHANGING_SCENE = true;
     console.debug(`Changing scene to: ${sceneFileName}`);
-
-    teardownForSceneChange(main.scene);
-    clearUiElementTextureRefs(main.scene);
-    purgeUnusedTextureCache(runtime.api, main.scene);
-    cleanupAllImmediateComponents();
-    cleanupCoroutines();
-    clearUiTextTextureCache(runtime.api);
-    clearUiImageTextureCache(runtime.api);
-    resetSceneUiInitialization();
-
     runtime.pendingSceneFileName = sceneFileName;
-    main.shouldChangeScene = true;
-    jg.IS_CHANGING_SCENE = false;
+    root.MAIN.shouldChangeScene = true;
 }
 
 /**
@@ -86,15 +80,22 @@ export function tickSceneChange(): boolean {
         loadPromise = loadAndMergeScene(fileName)
             .catch((e) => {
                 console.error(`sceneChange: failed to load "${fileName}"`, e);
+                (globalThis as { __nmHoldPreload?: boolean }).__nmHoldPreload = false;
             })
             .finally(() => {
                 loadPromise = null;
                 main.shouldChangeScene = false;
+                const jg = (globalThis as unknown as { JulGame?: Record<string, unknown> }).JulGame;
+                if (jg) {
+                    jg.IS_CHANGING_SCENE = false;
+                }
                 if (runtime) {
                     runtime.pendingSceneFileName = null;
                 }
+                anchorFrameClock();
             });
     }
+    anchorFrameClock();
     return true;
 }
 
@@ -172,6 +173,19 @@ async function loadAndMergeScene(sceneFileName: string): Promise<void> {
     const main = (globalThis as unknown as { MAIN: MainLoopState }).MAIN;
     const scene = main.scene;
 
+    // The wipe frame already presented the cover. Leave the browser before tearing the title down.
+    await yieldMainThread();
+
+    teardownForSceneChange(scene);
+    clearUiElementTextureRefs(scene);
+    purgeUnusedTextureCache(rt.api, scene);
+    cleanupAllImmediateComponents();
+    cleanupCoroutines();
+    clearUiTextTextureCache(rt.api);
+    clearUiImageTextureCache(rt.api);
+    resetSceneUiInitialization();
+    await yieldMainThread();
+
     const sceneJsonUrl = new URL(sceneFileName, rt.scenesBaseUrl).href;
     console.info(`sceneChange: loading ${sceneJsonUrl}`);
 
@@ -195,11 +209,12 @@ async function loadAndMergeScene(sceneFileName: string): Promise<void> {
     scene.name = sceneFileName.replace(/\.json$/i, "");
     rt.sceneJsonUrl = sceneJsonUrl;
 
-    initializeAllScripts(scene.entities as Entity[]);
+    await initializeAllScripts(scene.entities as Entity[]);
     reloadEntitySounds(scene, true);
     playSceneMusic(scene, true);
     playSoundsOnStart(scene);
     applyLogicalSize(rt.api, rt.canvasWidth, rt.canvasHeight, scene);
+    noteSceneReady(scene.name);
 }
 
 function applyLogicalSize(

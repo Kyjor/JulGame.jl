@@ -4,6 +4,7 @@ import {
     Component_toggle_sound,
 } from "../../../_generated/src/engine/Component/SoundSource";
 import type { Scene } from "../../../_generated/src/engine/Scene";
+import { chargeMainThreadBudget, mainThreadBudgetAvailable } from "./mainThreadBudget";
 
 /** SDL2 `AUDIO_S16LSB` / mixer default for `Mix_OpenAudio`. */
 export const MIX_DEFAULT_FORMAT = 0x8010;
@@ -15,6 +16,56 @@ type AudioApi = {
 };
 
 let audioOpened = false;
+
+type PendingSound = {
+    source: { path?: string; isMusic?: boolean; isPlaying?: boolean; sound?: unknown };
+    path: string;
+    isMusic: boolean;
+    play: boolean;
+};
+
+const pendingSounds: PendingSound[] = [];
+
+function loadSoundBudgeted(
+    source: PendingSound["source"],
+    path: string,
+    isMusic: boolean,
+    play: boolean,
+): void {
+    const already = pendingSounds.find((item) => item.source === source);
+    if (!mainThreadBudgetAvailable()) {
+        if (already) {
+            already.play = already.play || play;
+            return;
+        }
+        pendingSounds.push({ source, path, isMusic, play });
+        return;
+    }
+    const started = performance.now();
+    Component_load_sound(source as never, path, isMusic);
+    chargeMainThreadBudget(performance.now() - started);
+    if (play && source.sound) {
+        Component_play(source as never, -1);
+        source.isPlaying = true;
+    }
+}
+
+/** Decode a few queued scene sounds per frame so Mix_LoadWAV does not stall music. */
+export function pumpDeferredSoundLoads(): void {
+    while (pendingSounds.length > 0 && mainThreadBudgetAvailable()) {
+        const item = pendingSounds.shift();
+        if (!item) {
+            return;
+        }
+        const started = performance.now();
+        Component_load_sound(item.source as never, item.path, item.isMusic);
+        chargeMainThreadBudget(performance.now() - started);
+        if (item.play && item.source.sound) {
+            Component_play(item.source as never, -1);
+            item.source.isPlaying = true;
+        }
+    }
+}
 
 export function tryOpenGameAudio(api: AudioApi): boolean {
     if (audioOpened) {
@@ -41,7 +92,7 @@ export function reloadEntitySounds(scene: Scene, skipPersistent = false): void {
         if (!ss?.path) {
             continue;
         }
-        Component_load_sound(ss as never, ss.path, !!ss.isMusic);
+        loadSoundBudgeted(ss, ss.path, !!ss.isMusic, false);
     }
 }
 
@@ -59,9 +110,7 @@ export function playSceneMusic(scene: Scene, skipPersistent = false): void {
         if (!ss?.isMusic || !ss.path) {
             continue;
         }
-        Component_load_sound(ss as never, ss.path, true);
-        Component_play(ss as never, -1);
-        ss.isPlaying = true;
+        loadSoundBudgeted(ss, ss.path, true, true);
     }
 }
 
@@ -71,9 +120,15 @@ export function playSoundsOnStart(scene: Scene): void {
         const ss = entity.soundSource as {
             playOnStart?: boolean;
             isPlaying?: boolean;
+            isMusic?: boolean;
             path?: string;
+            sound?: unknown;
         } | null;
-        if (!ss?.playOnStart || ss.isPlaying) {
+        if (!ss?.playOnStart || ss.isPlaying || !ss.path) {
+            continue;
+        }
+        if (!ss.sound) {
+            loadSoundBudgeted(ss, ss.path, !!ss.isMusic, true);
             continue;
         }
         Component_toggle_sound(ss as never);

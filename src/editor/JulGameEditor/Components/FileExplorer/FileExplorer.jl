@@ -24,9 +24,6 @@ using JulGame: SDL2
 using NativeFileDialog
 using Dates
 
-# Import the existing ImportFile module functions we'll extend
-include("../ImportFile/ImportFile.jl")
-
 """
     FileExplorerState
 
@@ -445,7 +442,7 @@ function get_settings_path()::String
 end
 
 function save_explorer_settings()
-    @warn "Explorer settings not saved, not implemented"
+    @debug "Explorer settings not saved, not implemented"
     return
     try
         explorer = JulGame.EditorState["file_explorer"]

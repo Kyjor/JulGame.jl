@@ -128,6 +128,10 @@ function getOrCreateTextTexture(
     const cached = textTextures.get(uiKey);
     if (cached && cached.key === contentKey) {
         (ui as { __lastTexStep?: string }).__lastTexStep = "texHit";
+        // A reused texture still has to size the text box. Otherwise a fresh
+        // element keeps the 100×24 placeholder and a wide line is placed too far right.
+        ui.size = { x: cached.w, y: cached.h };
+        ui.originalSize = { x: cached.w, y: cached.h };
         return cached;
     }
     (ui as { __lastTexStep?: string }).__lastTexStep = "texMiss";
@@ -150,10 +154,10 @@ function getOrCreateTextTexture(
     const entry: CachedTextTexture = { key: contentKey, texture, w, h };
     textTextures.set(uiKey, entry);
     ui.textTexture = texture;
+    // Julia sets originalSize to the rendered size. Leaving the 100×24 placeholder
+    // makes anchor "none" text shift left by half the leftover width.
     ui.size = { x: w, y: h };
-    if (!ui.originalSize || (ui.originalSize.x === 0 && ui.originalSize.y === 0)) {
-        ui.originalSize = { x: w, y: h };
-    }
+    ui.originalSize = { x: w, y: h };
     return entry;
 }
 
@@ -215,9 +219,14 @@ export function UI_render_TextBox(api: JulGameSdlApi, self: TextBoxElement): voi
     let x = self.position.x;
     let y = self.position.y;
     step("layout", () => {
-        if (self.originalSize && self.originalSize !== self.size && self.anchor.current_state === "none") {
-            x = self.position.x - (self.size.x - self.originalSize.x) / 2;
-            y = self.position.y - (self.size.y - self.originalSize.y) / 2;
+        const orig = self.originalSize;
+        if (
+            orig &&
+            self.anchor.current_state === "none" &&
+            (orig.x !== self.size.x || orig.y !== self.size.y)
+        ) {
+            x = self.position.x - (self.size.x - orig.x) / 2;
+            y = self.position.y - (self.size.y - orig.y) / 2;
         }
         const cam = (globalThis as any).MAIN?.scene?.camera;
         if (self.isCenteredX && cam) {
