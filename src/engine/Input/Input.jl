@@ -289,7 +289,28 @@ module InputModule
         return candidates, length(_uiCandidates)
     end
 
+    function poll_input_web(this::Input)
+        empty!(this.buttonsPressedDown)
+        empty!(this.buttonsReleased)
+        empty!(this.buttonsHeldDown)
+        empty!(this.mouseButtonsPressedDown)
+        empty!(this.mouseButtonsHeldDown)
+        empty!(this.mouseButtonsReleased)
+        ax = JulGame.PlatformModule.host_axis_x()
+        ay = JulGame.PlatformModule.host_axis_y()
+        ax < 0 && push!(this.buttonsHeldDown, "Left")
+        ax > 0 && push!(this.buttonsHeldDown, "Right")
+        ay < 0 && push!(this.buttonsHeldDown, "Down")
+        ay > 0 && push!(this.buttonsHeldDown, "Up")
+        this.mousePosition = Math.Vector2(round(Int, JulGame.PlatformModule.host_pointer_x()), round(Int, JulGame.PlatformModule.host_pointer_y()))
+        this.didMouseMotionOccur = true
+        this.didMouseEventOccur = JulGame.PlatformModule.host_pointer_down() != 0
+        this.didMouseEventOccur && push!(this.mouseButtonsHeldDown, UInt8(1))
+        return nothing
+    end
+
     function poll_input(this::Input)
+        JulGame.is_wasm_target() && return poll_input_web(this)
         empty!(this.buttonsPressedDown)
         empty!(this.mouseButtonsPressedDown)
         empty!(this.mouseButtonsReleased)  # Clear the released buttons each frame

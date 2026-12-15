@@ -116,6 +116,7 @@ module SpriteModule
     end
     
     function Component.draw(this::InternalSprite, camera)
+        JulGame.is_wasm_target() && return JulGame.PlatformModule.draw_sprite(this, camera)
         if this.image == C_NULL || JulGame.Renderer::Ptr{SDL2.SDL_Renderer} == C_NULL
             return
         end

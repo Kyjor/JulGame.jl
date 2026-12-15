@@ -51,6 +51,7 @@ module ShapeModule
     end
 
     function Component.draw(this::InternalShape, camera)
+        JulGame.is_wasm_target() && return JulGame.PlatformModule.draw_shape(this, camera)
         if JulGame.Renderer::Ptr{SDL2.SDL_Renderer} == C_NULL
             return                    
         end
