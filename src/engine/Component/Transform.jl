@@ -20,7 +20,7 @@ module TransformModule
             this.screenPosition = Math.Vector2(0.0, 0.0)
             this.screenRotation = Math.Vector2(0.0, 0.0)
             this.parent = parent
-            JulGame.EventsModule.ObserverModule.add_observer((event, data) -> on_notify(event, data))
+            JulGame.unless_trimmed(_register_transform_observer)
 
             return this
         end   
@@ -57,6 +57,10 @@ module TransformModule
         end
         # Call the default setproperty! behavior
         JulGame.set_field_converted!(this, property, value)
+    end
+
+    function _register_transform_observer()
+        JulGame.EventsModule.ObserverModule.add_observer((event, data) -> on_notify(event, data))
     end
 
     function on_notify(event::Symbol, data::Any)
