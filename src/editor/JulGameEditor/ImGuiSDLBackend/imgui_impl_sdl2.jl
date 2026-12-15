@@ -159,8 +159,14 @@ function ImGui_ImplSDL2_Init(window::Ptr{SDL2.SDL_Window}, renderer::Ptr{SDL2.SD
     # set clipboard
     platform_io = CImGui.GetPlatformIO()
     platform_io.Platform_SetClipboardTextFn = @cfunction(ImGui_ImplSDL2_SetClipboardText, Cvoid, (Ptr{Cvoid}, Ptr{Cchar}))
-    platform_io.Platform_GetClipboardTextFn = @cfunction(ImGui_ImplSDL2_GetClipboardText, Ptr{C
-    
+    platform_io.Platform_GetClipboardTextFn = @cfunction(ImGui_ImplSDL2_GetClipboardText, Ptr{Cchar}, (Ptr{Cvoid},))
+    platform_io.Platform_ClipboardUserData = C_NULL
+    platform_io.Platform_SetImeDataFn = @cfunction(ImGui_ImplSDL2_PlatformSetImeData, Cvoid, (Ptr{Cvoid}, Ptr{CImGui.ImGuiViewport}, Ptr{CImGui.ImGuiPlatformImeData}))
+
+    #ifdef __EMSCRIPTEN__
+    #platform_io.Platform_OpenInShellFn = [](ImGuiContext*, const char* url) { ImGui_ImplSDL2_EmscriptenOpenURL(url); return true; };
+    #elif SDL_HAS_OPEN_URL
+    #platform_io.Platform_OpenInShellFn = [](ImGuiContext*, const char* url) { return SDL_OpenURL(url) == 0; };
     #endif
 
     # Gamepad handling
