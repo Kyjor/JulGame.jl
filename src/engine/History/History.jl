@@ -184,10 +184,15 @@ module HistoryModule
         end
     end
 
+    # Undo history is editor-only. A trimmed game never calls this, so the `Any` payload stays out of the image.
+    function _register_history_observer()
+        JulGame.EventsModule.ObserverModule.add_observer((event, data) -> on_notify(event, data))
+    end
+
     # A callback created while precompiling keeps its cfunction pointer in the package image.
     # That address is unmapped on the next load, so the first transform edit segfaults.
     function __init__()
         ccall(:jl_generating_output, Cint, ()) == 0 || return
-        JulGame.EventsModule.ObserverModule.add_observer((event, data) -> on_notify(event, data))
+        JulGame.unless_trimmed(_register_history_observer)
     end
 end
