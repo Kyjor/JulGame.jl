@@ -978,7 +978,7 @@ module TextBoxModule
     single thread (avoids stealing battle frames). Duplicate jobs are ignored.
     """
     function prewarm_text_effect_textures!(jobs::Vector{TextEffectPrewarmJob})
-        Threads.nthreads() <= 1 && return
+        (JulGame.is_wasm_target() || Threads.nthreads() <= 1) && return
         pending = TextEffectPrewarmJob[]
         for job in jobs
             sig = _prewarm_job_signature(job)

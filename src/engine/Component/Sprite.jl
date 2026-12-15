@@ -539,7 +539,7 @@ module SpriteModule
             end
             push!(EFFECT_PREWARM_SUBMITTED, signature)
             Threads.atomic_add!(EFFECT_PREWARM_PENDING, 1)
-            if Threads.nthreads() > 1
+            if !JG.is_wasm_target() && Threads.nthreads() > 1
                 Threads.@spawn begin
                     try
                         result = compute_effect_prewarm_surface(imagePath, effects_any)

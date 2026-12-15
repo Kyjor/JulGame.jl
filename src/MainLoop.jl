@@ -61,16 +61,7 @@ module MainLoopModule
 			this::MainLoop = new()
 
 			@debug "Initializing SDL"
-			if SDL2.SDL_Init(SDL2.SDL_INIT_EVERYTHING) != 0
-				@error "Failed to initialize SDL, $(unsafe_string(SDL2.SDL_GetError()))"
-			end
-			if SDL2.TTF_Init() != 0
-				@error "Failed to initialize TTF, $(unsafe_string(SDL2.SDL_GetError()))"
-			end
-			if SDL2.Mix_OpenAudio(22050, SDL2.MIX_DEFAULT_FORMAT, 2, 1024) != 0
-				@error "Failed to open audio, $(unsafe_string(SDL2.SDL_GetError()))"
-			end
-			SDL2.SDL_ClearError()
+			JulGame.PlatformModule.init_backend()
 
 			this.scene = SceneModule.Scene()
 			this.input = Input()
@@ -193,7 +184,7 @@ module MainLoopModule
         try
 			this.close = false
             startTime = Ref(UInt64(0))
-            lastPhysicsTime = Ref(UInt64(SDL2.SDL_GetTicks()))
+            lastPhysicsTime = Ref(UInt64(JulGame.PlatformModule.ticks_ms()))
             isFirstFrame = true
             while !this.close
                 try
@@ -642,11 +633,11 @@ function game_loop(this::MainLoop, startTime::Ref{UInt64} = Ref(UInt64(0)), last
 				UI.UIImageModule.pump_effect_bakes!()
 			end
 			lastStartTime = startTime[]
-			startTime[] = SDL2.SDL_GetPerformanceCounter()
+			startTime[] = JulGame.PlatformModule.performance_counter()
 
 			DEBUG = false
 			#region Input
-			if !JulGame.IS_EDITOR && !JulGame.IS_WEB
+			if !JulGame.IS_EDITOR && !JulGame.IS_WEB && !JulGame.is_wasm_target()
 				JulGame.InputModule.poll_input(this.input)
 
 				this.close = this.input.quit
@@ -654,7 +645,7 @@ function game_loop(this::MainLoop, startTime::Ref{UInt64} = Ref(UInt64(0)), last
 					JulGame.engine_states.current_state = :quit
 				end
 
-				SDL2.SDL_RenderClear(JulGame.Renderer::Ptr{SDL2.SDL_Renderer})
+				JulGame.PlatformModule.render_clear()
 			end
 
 			DEBUG = this.input.debug
@@ -679,14 +670,14 @@ function game_loop(this::MainLoop, startTime::Ref{UInt64} = Ref(UInt64(0)), last
 			
 			#region Physics
 			if !JulGame.IS_EDITOR || this.isGameModeRunningInEditor
-				currentPhysicsTime = SDL2.SDL_GetTicks()
+				currentPhysicsTime = JulGame.PlatformModule.ticks_ms()
 				deltaTime = (currentPhysicsTime - lastPhysicsTime[]) / 1000.0
 				JulGame.DELTA_TIME = deltaTime
 				if this.testMode
 					this.currentTestTime += deltaTime
 				end
 				if deltaTime > .25
-					lastPhysicsTime[] =  SDL2.SDL_GetTicks()
+					lastPhysicsTime[] =  JulGame.PlatformModule.ticks_ms()
 					# TODO: pause simulation
 					#return
 				end
@@ -706,7 +697,7 @@ function game_loop(this::MainLoop, startTime::Ref{UInt64} = Ref(UInt64(0)), last
 			end
 
 		#region Rendering
-		currentRenderTime::UInt32 = SDL2.SDL_GetTicks()
+		currentRenderTime::UInt32 = JulGame.PlatformModule.ticks_ms()
 		if this.scene.camera !== nothing && !JulGame.IS_EDITOR && !JulGame.IS_WEB
 			JulGame.CameraModule.update(this.scene.camera)
 		end
@@ -741,14 +732,16 @@ function game_loop(this::MainLoop, startTime::Ref{UInt64} = Ref(UInt64(0)), last
 			end
 
 			coroutines_to_remove = JulGame.CoroutineModule.Coroutine[]
-			for coroutine in JulGame.Coroutines
-				if istaskdone(coroutine.task)
-					push!(coroutines_to_remove, coroutine)
-					continue
-				end
+			if !JulGame.is_wasm_target()
+				for coroutine in JulGame.Coroutines
+					if istaskdone(coroutine.task)
+						push!(coroutines_to_remove, coroutine)
+						continue
+					end
 
-				notify(coroutine.condition)
-				yield()
+					notify(coroutine.condition)
+					yield()
+				end
 			end
 
 			for coroutine_to_remove in coroutines_to_remove
@@ -831,11 +824,11 @@ function game_loop(this::MainLoop, startTime::Ref{UInt64} = Ref(UInt64(0)), last
 			this.input.mousePositionWorld = Math.Vector2f((this.input.mousePosition.x + (cameraPosition.x * S_mouse)) / S_mouse, (this.input.mousePosition.y + (cameraPosition.y * S_mouse)) / S_mouse)
 			rawMousePos = Math.Vector2f(this.input.mousePosition.x - pos1.x , this.input.mousePosition.y - pos1.y)
 			#region Debug
-			if JulGame.IS_DEBUG
+			if JulGame.IS_DEBUG && !JulGame.is_wasm_target()
 				# Stats to display
 				statTexts = [
-					"FPS: $(round(1000 / round((startTime[] - lastStartTime) / SDL2.SDL_GetPerformanceFrequency() * 1000.0)))",
-					"Frame time: $(round((startTime[] - lastStartTime) / SDL2.SDL_GetPerformanceFrequency() * 1000.0)) ms",
+					"FPS: $(round(1000 / round((startTime[] - lastStartTime) / JulGame.PlatformModule.performance_frequency() * 1000.0)))",
+					"Frame time: $(round((startTime[] - lastStartTime) / JulGame.PlatformModule.performance_frequency() * 1000.0)) ms",
 					"Raw Mouse pos: $(rawMousePos.x),$(rawMousePos.y)",
 					"Mouse pos world: $(this.input.mousePositionWorld.x),$(this.input.mousePositionWorld.y)"
 				]
@@ -863,15 +856,16 @@ function game_loop(this::MainLoop, startTime::Ref{UInt64} = Ref(UInt64(0)), last
 				 end
 			end
 
-			errorLoggerTask = this.errorLogger.task
-			if errorLoggerTask isa Task && !istaskdone(errorLoggerTask)
-				notify(this.errorLogger.condition)
-				yield()
+			if !JulGame.is_wasm_target()
+				errorLoggerTask = this.errorLogger.task
+				if errorLoggerTask isa Task && !istaskdone(errorLoggerTask)
+					notify(this.errorLogger.condition)
+					yield()
+				end
 			end
 
 			if !JulGame.IS_EDITOR
-				SDL2.SDL_RenderPresent(JulGame.Renderer::Ptr{SDL2.SDL_Renderer})
-				SDL2.SDL_framerateDelay(this.windowManager.fpsManager)
+				JulGame.PlatformModule.render_present(this.windowManager.fpsManager)
 			end
 		catch e
 			if this.testMode
@@ -960,7 +954,7 @@ function game_loop(this::MainLoop, startTime::Ref{UInt64} = Ref(UInt64(0)), last
 
 	function stop_game_in_editor(this::MainLoop)
 		this.isGameModeRunningInEditor = false
-		SDL2.Mix_HaltMusic()
+		JulGame.PlatformModule.halt_music()
 		
 		# Clean up all immediate UI components when stopping the game in editor
 		JulGame.UI.ImmediateUIModule.cleanup_all_immediate_components()
@@ -975,6 +969,7 @@ function game_loop(this::MainLoop, startTime::Ref{UInt64} = Ref(UInt64(0)), last
 	end
 
 	function render_scene_debug(this::MainLoop, cameraPosition, cameraSize)
+		JulGame.is_wasm_target() && return
 		S = JulGame.pixels_per_world_unit(this.scene.camera)
 		colliderSkipCount = 0
 		colliderRenderCount = 0
@@ -1014,6 +1009,7 @@ function game_loop(this::MainLoop, startTime::Ref{UInt64} = Ref(UInt64(0)), last
 	end
 
 	function JulGame.cleanup_sdl_resources()
+		JulGame.is_wasm_target() && return
 		SDL2.SDL_ClearError()
 		@debug "Closing window"
 		if JulGame.Renderer != Ptr{SDL2.SDL_Renderer}(C_NULL) && JulGame.Renderer != C_NULL

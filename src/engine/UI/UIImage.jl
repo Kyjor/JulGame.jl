@@ -707,7 +707,7 @@ module UIImageModule
         effects = Any[e for e in this.effects]
         key = this.effectCacheKey
         Threads.atomic_add!(EFFECT_BAKE_PENDING, 1)
-        if Threads.nthreads() > 1
+        if !JulGame.is_wasm_target() && Threads.nthreads() > 1
             Threads.@spawn begin
                 try
                     surface = compute_effect_bake_surface(copy, width, height, effects)

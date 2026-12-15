@@ -12,6 +12,17 @@ const TRIM_BUILD = let uuid = Base.UUID("4850f9bb-d191-4a1e-9f97-ee64062927c3")
 end
 
 """
+    WASM_BUILD::Bool
+
+Whether this process is the web target. Set by the `wasm` preference of JulGame, the same way `trim` selects a
+trimmed build. Desktop projects leave it unset. The web project sets it so each backend is a compile-time constant.
+"""
+const WASM_BUILD = let uuid = Base.UUID("4850f9bb-d191-4a1e-9f97-ee64062927c3")
+    Base.generating_output() && Base.record_compiletime_preference(uuid, "wasm")
+    get(Base.get_preferences(uuid), "wasm", false) === true
+end
+
+"""
     direct_subtypes(T::Type)
 
 Every type declared directly under `T` in any loaded module. (`InteractiveUtils.subtypes` does the same, but would
@@ -139,6 +150,14 @@ end
 never compiled there. Use it to leave out what cannot be trimmed (HTTP, JSON3, ...).
 """
 is_trimmed() = TRIM_BUILD
+
+"""
+    is_wasm_target()::Bool
+
+`true` in the web build. The answer is a compile-time constant, so the desktop SDL branch after
+`is_wasm_target() && return` is left out of that build, and the web branch is left out of the desktop build.
+"""
+is_wasm_target() = WASM_BUILD
 
 """
     print_line(message::String)

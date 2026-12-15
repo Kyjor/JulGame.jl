@@ -168,6 +168,10 @@ module JulGame
     using .Rendering
     export Rendering
 
+    include("engine/Platform/Platform.jl")
+    using .PlatformModule
+    export PlatformModule
+
     include("MainLoop.jl") 
     using .MainLoopModule: MainLoop, mark_input_layer_order_dirty!
     export MainLoop, mark_input_layer_order_dirty!
