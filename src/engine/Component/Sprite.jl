@@ -87,15 +87,23 @@ module SpriteModule
                 return this
             end
 
-            Component.load_image(this, imagePath)
-            if this.image == C_NULL
-                error = unsafe_string(SDL2.SDL_GetError())
-                @error(string("Couldn't open image! path: $(fullPath) SDL Error: ", error))
-                return
+            @static if JulGame.WASM_BUILD
+                loaded = JulGame.PlatformModule.load_rgba(joinpath(JulGame.BasePath, "assets", "images", imagePath))
+                if loaded !== nothing
+                    JulGame.PlatformModule.store_image!(imagePath, loaded)
+                    this.size = Math.Vector2(loaded.width, loaded.height)
+                end
+            else
+                Component.load_image(this, imagePath)
+                if this.image == C_NULL
+                    error = unsafe_string(SDL2.SDL_GetError())
+                    @error(string("Couldn't open image! path: $(fullPath) SDL Error: ", error))
+                    return
+                end
+                surface = unsafe_wrap(Array, this.image, 10; own = false)
+                this.size = Math.Vector2(surface[1].w, surface[1].h)
             end
-            surface = unsafe_wrap(Array, this.image, 10; own = false)
-            this.size = Math.Vector2(surface[1].w, surface[1].h)
-        
+
             return this
         end
     end
@@ -116,7 +124,9 @@ module SpriteModule
     end
     
     function Component.draw(this::InternalSprite, camera)
-        JulGame.is_wasm_target() && return JulGame.PlatformModule.draw_sprite(this, camera)
+        @static if JulGame.WASM_BUILD
+            return JulGame.PlatformModule.draw_sprite(this, camera)
+        else
         if this.image == C_NULL || JulGame.Renderer::Ptr{SDL2.SDL_Renderer} == C_NULL
             return
         end
@@ -365,6 +375,7 @@ module SpriteModule
                 this.texture = C_NULL
             end
         end
+        end
     end
 
     function Component.initialize(this::InternalSprite)
@@ -391,6 +402,9 @@ module SpriteModule
     is_shared_surface(surface)::Bool = surface in SURFACE_CACHE_PTRS
 
     function get_or_load_surface(fullPath::String, imagePath::String)
+        @static if JulGame.WASM_BUILD
+            return C_NULL
+        else
         if JGStaticModule.LIB_AVAILABLE
             cached = get(SURFACE_CACHE, imagePath, C_NULL)
             if cached != C_NULL
@@ -421,6 +435,7 @@ module SpriteModule
             push!(SURFACE_CACHE_PTRS, surface)
         end
         return surface
+        end
     end
 
     function clear_surface_cache()
@@ -434,6 +449,11 @@ module SpriteModule
     end
 
     function get_or_create_texture(imagePath::String, surface::Ptr{SDL2.LibSDL2.SDL_Surface})
+        @static if JulGame.WASM_BUILD
+            return nothing
+        else
+
+
         if haskey(TEXTURE_CACHE, imagePath)
             @debug("Using cached texture for: $(imagePath)")
             return TEXTURE_CACHE[imagePath]
@@ -463,7 +483,9 @@ module SpriteModule
             @error("Failed to create texture for: $(imagePath)")
         end
         return tex
-    end
+    
+        end
+end
     
     # --- Async effect-texture prewarm -------------------------------------
     # The expensive part of baking an effect texture (e.g. OuterGlow) is pure
@@ -481,6 +503,11 @@ module SpriteModule
     # Thread-safe half: loads a private copy of the image (never the live
     # sprite surface) and runs the CPU-only effect pipeline.
     function compute_effect_prewarm_surface(imagePath::String, effects::Vector{Any})::Union{Nothing, Tuple{String, Ptr{SDL2.SDL_Surface}}}
+        @static if JulGame.WASM_BUILD
+            return nothing
+        else
+
+
         fullPath = joinpath(BasePath, "assets", "images", imagePath)
         base = load_image_sdl(fullPath, imagePath)
         if base == C_NULL
@@ -500,10 +527,17 @@ module SpriteModule
         end
         SDL2.SDL_FreeSurface(base)
         return (key, processed)
-    end
+    
+        end
+end
 
     # Main-thread half: upload a processed surface into the shared cache.
     function finalize_effect_prewarm!(key::String, surface::Ptr{SDL2.SDL_Surface})
+        @static if JulGame.WASM_BUILD
+            return nothing
+        else
+
+
         if haskey(SPRITE_EFFECT_CACHE, key)
             # Something else (e.g. an actual hover) already baked this key
             SDL2.SDL_FreeSurface(surface)
@@ -521,7 +555,9 @@ module SpriteModule
         end
         SDL2.SDL_FreeSurface(surface)
         Threads.atomic_sub!(EFFECT_PREWARM_PENDING, 1)
-    end
+    
+        end
+end
 
     """
         prewarm_effect_textures!(jobs)
@@ -586,6 +622,11 @@ module SpriteModule
     effect_prewarm_pending() = EFFECT_PREWARM_PENDING[] > 0
 
     function Component.load_image(this::InternalSprite, imagePath::String)
+        @static if JulGame.WASM_BUILD
+            return nothing
+        else
+
+
         if JGStaticModule.LIB_AVAILABLE
             ccall((:static_sdl_clear_error, JGStaticModule.LIB_PATH), Cvoid, ())
             this.image = get_or_load_surface(imagePath, imagePath)
@@ -657,9 +698,16 @@ module SpriteModule
         end
 
         Component.set_color(this)
-    end
+    
+        end
+end
 
     function load_image_sdl(fullPath::String, imagePath::String)
+        @static if JulGame.WASM_BUILD
+            return nothing
+        else
+
+
         if JGStaticModule.LIB_AVAILABLE
             base_path = JulGame.BasePath
             return GC.@preserve base_path imagePath ccall(
@@ -683,9 +731,16 @@ module SpriteModule
         @debug "Loading image from disk $(fullPath) for sprite, there are $(length(JulGame.IMAGE_CACHE)) images in cache"
 
         return SDL2.IMG_Load(fullPath)
-    end
+    
+        end
+end
 
     function Component.destroy(this::InternalSprite)
+        @static if JulGame.WASM_BUILD
+            this.image = C_NULL
+            this.texture = C_NULL
+            return nothing
+        else
         if this.image == C_NULL
             return
         end
@@ -712,9 +767,16 @@ module SpriteModule
         end
         this.image = C_NULL
         this.texture = C_NULL
+        return nothing
+        end
     end
 
     function Component.set_color(this::InternalSprite)
+        @static if JulGame.WASM_BUILD
+            return nothing
+        else
+
+
         if JGStaticModule.LIB_AVAILABLE
             ccall(
                 (:static_set_texture_color, JGStaticModule.LIB_PATH),
@@ -730,7 +792,9 @@ module SpriteModule
         end
         SDL2.SDL_SetTextureColorMod(this.texture, UInt8(clamp(this.color[1], 0, 255)), UInt8(clamp(this.color[2], 0, 255)), UInt8(clamp(this.color[3], 0, 255)));
         SDL2.SDL_SetTextureAlphaMod(this.texture, UInt8(clamp(this.color[4], 0, 255)));
-    end
+    
+        end
+end
 
     function Component.duplicate(this::InternalSprite, parent::Any)
         newSprite = InternalSprite(parent, this.imagePath, this.crop, this.isFlipped, this.color, false; pixelsPerUnit=this.pixelsPerUnit, position=this.position, rotation=this.rotation, layer=this.layer, center=this.center, anchor=this.anchor, offset=this.offset)

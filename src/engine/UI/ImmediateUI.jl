@@ -22,7 +22,13 @@ module ImmediateUIModule
     const IMMEDIATE_UI_TIMESTAMPS = Dict{String, UInt32}()
 
     # `SDL_GetTicks` is `UInt32`. Storing it in a `UInt64` calls `convert`, which trim misses.
-    _ui_ticks()::UInt32 = SDL2.SDL_GetTicks()
+    function _ui_ticks()::UInt32
+        @static if JulGame.WASM_BUILD
+            return JulGame.PlatformModule.ticks_ms()
+        else
+            return SDL2.SDL_GetTicks()
+        end
+    end
     const IMMEDIATE_UI_FRAME_COUNT = Dict{String, Int}()
     
     # Lifetime constants:

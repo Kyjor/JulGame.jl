@@ -156,6 +156,7 @@ module TextBoxModule
     end
 
     function UI.render(this::TextBox)
+        JulGame.is_wasm_target() && return JulGame.PlatformModule.draw_text!(this.text, this.position, this.fontSize, this.color)
         if !this.isActive || JulGame.IS_CHANGING_SCENE
             return
         end
@@ -255,6 +256,11 @@ module TextBoxModule
     end
 
     function UI.load_font(this::TextBox, fontPath::String)
+        @static if JulGame.WASM_BUILD
+            return nothing
+        else
+
+
         # Calculate the true font size based on window resolution
         #trueFontSize = get_true_font_size(this.fontSize)
         trueFontSize = this.fontSize
@@ -304,7 +310,9 @@ module TextBoxModule
         if !this.isWorldEntity
             UI.align_to_anchor(this)
         end
-    end
+    
+        end
+end
 
     function UI.initialize(this::TextBox)
         # Ensure font is properly scaled for the current window size
@@ -317,6 +325,11 @@ module TextBoxModule
 
 
     function load_font_sdl(fontPath::String, fontSize::Int)
+        @static if JulGame.WASM_BUILD
+            return nothing
+        else
+
+
         if haskey(JulGame.FONT_CACHE, get_comma_separated_path(fontPath)) || fontPath == "Default" || fontPath == ""
             if fontPath == "Default" || fontPath == ""
                 raw_data = JulGame.BUILT_IN_ASSETS["Font"]
@@ -336,7 +349,9 @@ module TextBoxModule
         
         basePath = joinpath(JulGame.BasePath, "assets", "fonts")
         return CallSDLFunction(SDL2.TTF_OpenFont, joinpath(basePath, fontPath), Math.TypeConversions.safe_int32_convert(fontSize))
-    end
+    
+        end
+end
 
     function get_comma_separated_path(path::String)
         # Normalize the path to use forward slashes
@@ -361,6 +376,11 @@ module TextBoxModule
     # Examples
     """
     function UI.rerender_text(this::TextBox)
+        @static if JulGame.WASM_BUILD
+            return nothing
+        else
+
+
         if JulGame.IS_CHANGING_SCENE
             return
         end
@@ -389,9 +409,16 @@ module TextBoxModule
         if !isempty(this.effects)
             update_effects(this)
         end
-    end
+    
+        end
+end
 
     function free_text_resources(this::TextBox)
+        @static if JulGame.WASM_BUILD
+            return nothing
+        else
+
+
         if this.renderText != C_NULL
             SDL2.SDL_FreeSurface(this.renderText)
             this.renderText = C_NULL
@@ -408,10 +435,17 @@ module TextBoxModule
         @debug("Destroying text texture for $(this.name)")
         SDL2.SDL_DestroyTexture(this.textTexture)
         this.textTexture = C_NULL
-    end
+    
+        end
+end
 
     # Helper function to manually wrap text at character boundaries
     function wrap_text(text::String, font, maxWidth::Int, wrapWords::Bool)
+        @static if JulGame.WASM_BUILD
+            return nothing
+        else
+
+
         if maxWidth <= 0 || isempty(text)
             return text
         end
@@ -464,11 +498,18 @@ module TextBoxModule
         end
         
         return join(lines, "\n")
-    end
+    
+        end
+end
 
     # Blended does not treat newline as a break, so the font draws a missing glyph.
     # Wrapped with length 0 breaks on newlines only.
     function render_blended_text(font, text::String, color, maxLineWidth::Int, wrapWords::Bool)
+        @static if JulGame.WASM_BUILD
+            return nothing
+        else
+
+
         font == C_NULL && return C_NULL
         text == "" && return C_NULL
         if occursin('\r', text)
@@ -479,7 +520,9 @@ module TextBoxModule
             return SDL2.TTF_RenderUTF8_Blended_Wrapped(font, body, color, Math.TypeConversions.safe_int32_convert(max(maxLineWidth, 0)))
         end
         return SDL2.TTF_RenderUTF8_Blended(font, text, color)
-    end
+    
+        end
+end
 
     function UI.set_color(this::TextBox; r::Int=255, g::Int=255, b::Int=255, a::Int=255)
         this.color = (r%256, g%256, b%256, a%256)
@@ -538,6 +581,11 @@ module TextBoxModule
     end
 
     function UI.destroy(this::TextBox)
+        @static if JulGame.WASM_BUILD
+            return nothing
+        else
+
+
         if this.font != C_NULL
             SDL2.TTF_CloseFont(this.font)
             this.font = C_NULL
@@ -546,7 +594,9 @@ module TextBoxModule
         free_text_resources(this)
 
         JulGame.main_loop().scene.uiElements = filter(x -> x !== this, JulGame.main_loop().scene.uiElements)
-    end
+    
+        end
+end
     
     # Generate a stable string for effects to use in cache keys
     function generate_effect_cache_key_from_parts(
@@ -567,14 +617,33 @@ module TextBoxModule
 
     # Generate cache key for effects based on content
     function generate_effect_cache_key(this::TextBox)::String
-        return generate_effect_cache_key_from_parts(
-            this.text, this.color, this.fontPath, this.fontSize, this.effects, this.size
-        )
+        # Effect textures are not baked on the web build, so the cache key is unused there.
+        # Building it walks effect values through an abstract typeassert.
+        @static if JulGame.WASM_BUILD
+            return this.text
+        else
+            return generate_effect_cache_key_from_parts(
+                this.text, this.color, this.fontPath, this.fontSize, this.effects, this.size
+            )
+        end
     end
     
     #  effects API
     function UI.apply_effects!(this::TextBox, effects::Vector)
-        this.effects = Any[effect for effect in effects]
+        # Effect textures are not baked on the web build. Storing the effect objects traps on return.
+        @static if JulGame.WASM_BUILD
+            JulGame.PlatformModule.host_log("fx-skip")
+            return nothing
+        end
+        stored = Any[]
+        for effect in effects
+            push!(stored, effect)
+        end
+        this.effects = stored
+        @static if JulGame.WASM_BUILD
+            JulGame.PlatformModule.host_log("fx-store")
+            return nothing
+        end
         
         # Generate new cache key
         newCacheKey = generate_effect_cache_key(this)
@@ -675,6 +744,11 @@ module TextBoxModule
     end
     
     function update_effects(this::TextBox)
+        @static if JulGame.WASM_BUILD
+            return nothing
+        else
+
+
         if isempty(this.effects) || !this.needsEffectUpdate
             return
         end
@@ -788,7 +862,9 @@ module TextBoxModule
                 SDL2.SDL_FreeSurface(baseSurface)
             end
         end
-    end
+    
+        end
+end
 #= 
     function Base.setproperty!(this::TextBox, s::Symbol, x)
         try
@@ -842,6 +918,11 @@ module TextBoxModule
     - `this::TextBox`: The TextBox object to update
     """
     function UI.handle_window_resize(this::TextBox)
+        @static if JulGame.WASM_BUILD
+            return nothing
+        else
+
+
         if this.font != C_NULL
             # Close the current font
             @debug("closing font from handle_window_resize")
@@ -853,7 +934,9 @@ module TextBoxModule
             # Rerender the text
             UI.rerender_text(this)
         end
-    end
+    
+        end
+end
 
     function UI.duplicate(this::TextBox, id::String = JulGame.generate_uuid())
         newTextBox = TextBox(this.text; 
@@ -956,6 +1039,11 @@ module TextBoxModule
     end
 
     function finalize_text_effect_prewarm!(key::String, surface::Ptr{SDL2.SDL_Surface})
+        @static if JulGame.WASM_BUILD
+            return nothing
+        else
+
+
         if haskey(EFFECT_CACHE, key)
             SDL2.SDL_FreeSurface(surface)
             Threads.atomic_sub!(TEXT_EFFECT_PREWARM_PENDING, 1)
@@ -970,7 +1058,9 @@ module TextBoxModule
         end
         SDL2.SDL_FreeSurface(surface)
         Threads.atomic_sub!(TEXT_EFFECT_PREWARM_PENDING, 1)
-    end
+    
+        end
+end
 
     """
     Queue CPU-only text effect bakes on a dedicated worker thread. Uploads happen
@@ -1008,9 +1098,14 @@ module TextBoxModule
     end
 
     function pump_text_effect_prewarm!()
+        @static if JulGame.WASM_BUILD
+            return nothing
+        else
         while isready(TEXT_EFFECT_PREWARM_RESULTS)
             key, surface = take!(TEXT_EFFECT_PREWARM_RESULTS)
             finalize_text_effect_prewarm!(key, surface)
+        end
+        return nothing
         end
     end
 

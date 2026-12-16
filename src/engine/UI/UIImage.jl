@@ -82,6 +82,15 @@ module UIImageModule
             this.effectCacheKey = ""
 
             this.path = path
+            @static if JulGame.WASM_BUILD
+                loaded = JulGame.PlatformModule.load_rgba(joinpath(JulGame.BasePath, "assets", "images", path))
+                if loaded !== nothing
+                    JulGame.PlatformModule.store_image!(path, loaded)
+                    if this.size.x == 0 || this.size.y == 0
+                        this.size = Math.Vector2(loaded.width, loaded.height)
+                    end
+                end
+            end
 
             this.clickEvents = clickEvents
             this.hoverEnterEvents = hoverEnterEvents
@@ -143,6 +152,9 @@ module UIImageModule
     end
 
     function UI.render(this::UIImage)
+        @static if JulGame.WASM_BUILD
+            return JulGame.PlatformModule.draw_ui_image!(getfield(this, :path), this.position, this.size)
+        end
         if (this.surface == C_NULL || 
             JulGame.Renderer::Ptr{SDL2.SDL_Renderer} == C_NULL || 
             !this.isActive
@@ -242,12 +254,19 @@ module UIImageModule
     end
 
     function UI.initialize(this::UIImage)
+        @static if JulGame.WASM_BUILD
+            return nothing
+        else
+
+
         if this.surface == C_NULL
             return
         end
 
         this.texture = SDL2.SDL_CreateTextureFromSurface(JulGame.Renderer::Ptr{SDL2.SDL_Renderer}, this.surface)
-    end
+    
+        end
+end
 
 
     const FALLBACK_IMAGE_BYTES = UInt8[
@@ -281,6 +300,11 @@ module UIImageModule
     end
 
     function UI.load_image(this::UIImage, path::String)
+        @static if JulGame.WASM_BUILD
+            return nothing
+        else
+
+
         SDL2.SDL_ClearError()
 
         if isempty(strip(path))
@@ -328,9 +352,16 @@ module UIImageModule
         end
     
         UI.set_color(this)
-    end
+    
+        end
+end
 
     function load_image_sdl(fullPath::String, path::String)
+        @static if JulGame.WASM_BUILD
+            return nothing
+        else
+
+
         if haskey(JulGame.IMAGE_CACHE, get_comma_separated_path(path))
             raw_data = JulGame.IMAGE_CACHE[get_comma_separated_path(path)]
             rw = SDL2.SDL_RWFromConstMem(pointer(raw_data), length(raw_data))
@@ -343,7 +374,9 @@ module UIImageModule
         @debug "Loading image from disk $(fullPath) for image, there are $(length(JulGame.IMAGE_CACHE)) images in cache"
 
         return SDL2.IMG_Load(fullPath)
-    end
+    
+        end
+end
 
     function get_comma_separated_path(path::String)
         # Normalize the path to use forward slashes
@@ -358,6 +391,11 @@ module UIImageModule
     end
 
     function UI.destroy(this::UIImage)
+        @static if JulGame.WASM_BUILD
+            return nothing
+        else
+
+
         if this.surface == C_NULL
             return
         end
@@ -371,9 +409,16 @@ module UIImageModule
         this.texture = C_NULL
 
         JulGame.main_loop().scene.uiElements = filter(x -> x !== this, JulGame.main_loop().scene.uiElements)
-    end
+    
+        end
+end
 
     function UI.set_color(this::UIImage)
+        @static if JulGame.WASM_BUILD
+            return nothing
+        else
+
+
         if is_texture_valid(this.texture)
             SDL2.SDL_SetTextureColorMod(this.texture, UInt8(clamp(this.color[1], 0, 255)), UInt8(clamp(this.color[2], 0, 255)), UInt8(clamp(this.color[3], 0, 255)))
             SDL2.SDL_SetTextureAlphaMod(this.texture, UInt8(clamp(this.color[4], 0, 255)))
@@ -386,9 +431,16 @@ module UIImageModule
         else
             this.effectTexture = C_NULL
         end
-    end
+    
+        end
+end
 
     function is_texture_valid(texture::Union{Ptr{SDL2.SDL_Texture}, Ptr{Nothing}})
+        @static if JulGame.WASM_BUILD
+            return false
+        else
+
+
         if texture == C_NULL || texture isa Ptr{Nothing}
             return false
         end
@@ -402,7 +454,9 @@ module UIImageModule
         end
 
         return result == 0  # SDL_SUCCESS
-    end
+    
+        end
+end
 
     function UI.duplicate(this::UIImage)
         newImage = UIImage(
@@ -431,6 +485,12 @@ module UIImageModule
 
     # Fields of `UIElementInstance` never get here (the `IUIElement` property setter stores those on `base`).
     function UI.set_element_field!(this::UIImage, s::Symbol, x)
+        @static if JulGame.WASM_BUILD
+            JulGame.set_field_converted!(this, s, x)
+            return nothing
+        else
+
+
         @debug("setting image property $(s) to: $(x)")
         try
             if s == :path
@@ -468,7 +528,9 @@ module UIImageModule
         catch e
             JulGame.log_exception("Error setting image property $(s)", e)
         end
-    end
+    
+        end
+end
     
     # Helpers to serialize effects and generate cache keys (mirrors TextBox)
     function generate_effect_cache_key(this::UIImage)::String
@@ -542,7 +604,18 @@ module UIImageModule
 
     #  effects API
     function UI.apply_effects!(this::UIImage, effects::Vector)
-        this.effects = Any[effect for effect in effects]
+        @static if JulGame.WASM_BUILD
+            return nothing
+        end
+        stored = Any[]
+        for effect in effects
+            push!(stored, effect)
+        end
+        this.effects = stored
+        @static if JulGame.WASM_BUILD
+            this.needsEffectUpdate = false
+            return this
+        end
         # compute cache key and flag update only when changed
         newKey = generate_effect_cache_key(this)
         if this.effectCacheKey != newKey
@@ -652,6 +725,11 @@ module UIImageModule
 
     # Thread-safe: only touches the private `copy` surface. Takes ownership of it.
     function compute_effect_bake_surface(copy::Ptr{SDL2.SDL_Surface}, width::Int, height::Int, effects::Vector{Any})::Ptr{SDL2.SDL_Surface}
+        @static if JulGame.WASM_BUILD
+            return nothing
+        else
+
+
         base = copy
         arr = unsafe_wrap(Array, copy, 10; own=false)
         if width > 0 && height > 0 && (Int(arr[1].w) != width || Int(arr[1].h) != height)
@@ -667,11 +745,18 @@ module UIImageModule
             SDL2.SDL_FreeSurface(base)
         end
         return processed
-    end
+    
+        end
+end
 
     # Main thread: turn a baked surface into this image's effect texture. Skips
     # stale results (path/effects changed, or a synchronous update_effects won the race).
     function finalize_effect_bake!(this::UIImage, key::String, surface::Ptr{SDL2.SDL_Surface})
+        @static if JulGame.WASM_BUILD
+            return nothing
+        else
+
+
         Threads.atomic_sub!(EFFECT_BAKE_PENDING, 1)
         try
             if this.effectCacheKey == key && this.effectTexture == C_NULL && !haskey(EFFECT_CACHE, key) && JulGame.Renderer != C_NULL
@@ -691,7 +776,9 @@ module UIImageModule
         finally
             SDL2.SDL_FreeSurface(surface)
         end
-    end
+    
+        end
+end
 
     """
     Bake this image's effect texture off the main thread. Returns false (and does nothing)

@@ -49,11 +49,11 @@ module TransformModule
     end
 
     Base.@constprop :aggressive function Base.setproperty!(this::Transform, property::Symbol, value::Any)
-        # only log if the property is already defined
-        if JulGame.IS_EDITOR && !JulGame.IS_EDITOR_PLAY_MODE && isdefined(this, property) && JulGame.engine_states.current_state == :game_mode && isdefined(this, :parent) && this.parent !== nothing
-            #@debug "setting transform property $(property) to: $(value)"
-            # Only the editor listens, so a trimmed game build leaves the notification out
-            JulGame.unless_trimmed(notify_transform_updated, this, property, value)
+        # The editor's change log calls isdefined on a runtime field name. The web build never runs the editor.
+        @static if !JulGame.WASM_BUILD
+            if JulGame.IS_EDITOR && !JulGame.IS_EDITOR_PLAY_MODE && isdefined(this, property) && JulGame.engine_states.current_state == :game_mode && isdefined(this, :parent) && this.parent !== nothing
+                JulGame.unless_trimmed(notify_transform_updated, this, property, value)
+            end
         end
         # Call the default setproperty! behavior
         JulGame.set_field_converted!(this, property, value)

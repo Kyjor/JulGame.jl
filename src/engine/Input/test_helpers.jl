@@ -45,6 +45,9 @@ function init_mouse_button_event()::Ptr{SDL2.SDL_MouseButtonEvent}
 end
 
 function simulate_mouse_click(this::Input, window::Ptr{SDL2.SDL_Window}, x::Number, y::Number)
+    @static if JulGame.WASM_BUILD
+        return nothing
+    else
     # Get current window size
     window_width = Ref{Cint}(0)
     window_height = Ref{Cint}(0)
@@ -112,6 +115,7 @@ function simulate_mouse_click(this::Input, window::Ptr{SDL2.SDL_Window}, x::Numb
     
     this.isTestButtonClicked = false  # No need to lift later since we pushed it immediately
     this.simulatedClickPosition = nothing
+    end
 end
 
 function simulate_mouse_click(x::Number, y::Number)

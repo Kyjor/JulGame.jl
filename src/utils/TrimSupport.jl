@@ -107,6 +107,47 @@ struct ErasedTarget
     value::Any
 end
 
+# `isa` a concrete type through `Any`. The same test on an abstract static type (`Script`, `IUIElement`)
+# is an uncatchable wasm trap.
+@inline function value_isa(@nospecialize(value), ::Type{T}) where {T}
+    return value isa T
+end
+
+# `isdefined` on an abstract value or a union is a runtime field test, which wasm cannot lower.
+# The value is erased so both arguments of this call are concrete, and the test runs on the concrete type.
+function _types_with_field!(mod::Module, seen::IdDict{Module, Nothing}, field::Symbol, found::Vector{DataType})
+    haskey(seen, mod) && return
+    seen[mod] = nothing
+    for name in names(mod; all = true)
+        isdefined(mod, name) || continue
+        value = getfield(mod, name)
+        if value isa Module && parentmodule(value) == mod
+            _types_with_field!(value, seen, field, found)
+        elseif value isa DataType && isstructtype(value) && isconcretetype(value) && hasfield(value, field)
+            push!(found, value)
+        end
+    end
+    return nothing
+end
+
+@generated function field_defined(erased::ErasedTarget, ::Val{field}) where {field}
+    found = DataType[]
+    seen = IdDict{Module, Nothing}()
+    # The whole engine includes the editor. Only the runtime objects these checks actually see.
+    for modname in (:EntityModule, :TransformModule, :SpriteModule, :MainLoopModule, :CoroutineModule,
+                    :TextBoxModule, :UIImageModule, :ScreenButtonModule, :SoundSourceModule, :ImageModule,
+                    :ColliderModule, :AnimatorModule, :RigidbodyModule, :ShapeModule, :SceneModule)
+        isdefined(JulGame, modname) || continue
+        _types_with_field!(getfield(JulGame, modname), seen, field, found)
+    end
+    isdefined(Main, :Battler) && _types_with_field!(getfield(Main, :Battler), seen, field, found)
+    body = :(false)
+    for candidate in reverse(unique(found))
+        body = Expr(:if, :(erased.value isa $candidate), :(isdefined(erased.value::$candidate, $(QuoteNode(field)))), body)
+    end
+    return Expr(:block, Expr(:meta, :noinline), body)
+end
+
 # Scripts read the UI elements they look up (`get_ui_element_by_id`) as plain `IUIElement`s, which have no fields.
 # For one of those, reading a field expands into a switch over the concrete element types that have it.
 # Code that knows the element type reads the field directly.
@@ -159,6 +200,25 @@ is_trimmed() = TRIM_BUILD
 """
 is_wasm_target() = WASM_BUILD
 
+function _invoke_callback(callback::Callback{Nothing})
+    @static if WASM_BUILD
+        return nothing
+    else
+        ccall(callback.thunk, Cvoid, (Ptr{Cvoid}, Ptr{Cvoid}), pointer_from_objref(callback.box), C_NULL)
+        return nothing
+    end
+end
+
+function _invoke_callback(callback::Callback{E}, event::E) where {E}
+    @static if WASM_BUILD
+        return nothing
+    else
+        ref = _event_ref(E, event)
+        GC.@preserve ref ccall(callback.thunk, Cvoid, (Ptr{Cvoid}, Ptr{Cvoid}), pointer_from_objref(callback.box), pointer_from_objref(ref))
+        return nothing
+    end
+end
+
 """
     print_line(message::String)
 
@@ -166,6 +226,9 @@ is_wasm_target() = WASM_BUILD
 `juliac --trim` build cannot resolve, so there it writes to `Core.stdout`.
 """
 @generated function print_line(message::String)
+    # The web host has no stdout. A thrown exception is caught and logged; printing it through
+    # Core.stdout traps, which used to hide the real error.
+    WASM_BUILD && return :(JulGame.PlatformModule.host_log(message))
     !TRIM_BUILD && return :(println(message))
     return :(println(Core.stdout, message))
 end

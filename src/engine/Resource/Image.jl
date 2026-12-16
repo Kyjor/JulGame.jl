@@ -35,6 +35,17 @@ module ImageModule
             if isCreatedInEditor
                 return this
             end
+
+            if JulGame.is_wasm_target()
+                loaded = JulGame.PlatformModule.load_rgba(joinpath(JulGame.BasePath, "assets", "images", path))
+                if loaded !== nothing
+                    JulGame.PlatformModule.store_image!(path, loaded)
+                    this.size = Math.Vector2(Int(loaded.width), Int(loaded.height))
+                else
+                    this.size = Math.Vector2(16, 16)
+                end
+                return this
+            end
         
             Component.load_image(this::Image, path::String)
             if this.surface == C_NULL
@@ -131,8 +142,13 @@ module ImageModule
     end
 
     function set_color(this::Image)
-        SDL2.SDL_SetTextureColorMod(this.texture, UInt8(clamp(this.color[1], 0, 255)), UInt8(clamp(this.color[2], 0, 255)), UInt8(clamp(this.color[3], 0, 255)));
-        SDL2.SDL_SetTextureAlphaMod(this.texture, UInt8(clamp(this.color[4], 0, 255)));
+        @static if JulGame.WASM_BUILD
+            return nothing
+        else
+            SDL2.SDL_SetTextureColorMod(this.texture, UInt8(clamp(this.color[1], 0, 255)), UInt8(clamp(this.color[2], 0, 255)), UInt8(clamp(this.color[3], 0, 255)));
+            SDL2.SDL_SetTextureAlphaMod(this.texture, UInt8(clamp(this.color[4], 0, 255)));
+            return nothing
+        end
     end
 
     function is_mouse_hovering(this::Image)

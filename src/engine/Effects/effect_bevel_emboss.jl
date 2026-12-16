@@ -156,6 +156,11 @@ function contrast_op_texture!(tex::Matrix{UInt8}, tex_depth::Float64)
 end
 
 function _load_pattern_grayscale(path::String, tile::Bool, scale_pct::Int, ph::Int, pv::Int, bw::Int, bh::Int)::Union{Nothing,Matrix{UInt8}}
+        @static if JulGame.WASM_BUILD
+            return nothing
+        else
+
+
     if isempty(path)
         return nothing
     end
@@ -211,6 +216,8 @@ function _load_pattern_grayscale(path::String, tile::Bool, scale_pct::Int, ph::I
         end
     end
     return tex
+
+        end
 end
 
 function apply_texture_to_height!(bump::Matrix{UInt8}, tex_gray::Matrix{UInt8}, texture_depth::Float64)
@@ -450,6 +457,11 @@ function composite_bevel_passes!(
 end
 
 function surface_read_write_rgba(base::Ptr{SDL2.SDL_Surface})::Union{Nothing,Matrix{UInt32}}
+        @static if JulGame.WASM_BUILD
+            return nothing
+        else
+
+
     if base == C_NULL
         return nothing
     end
@@ -466,6 +478,8 @@ function surface_read_write_rgba(base::Ptr{SDL2.SDL_Surface})::Union{Nothing,Mat
     end
     SDL2.SDL_UnlockSurface(base)
     return m
+
+        end
 end
 
 function extract_alpha_channel(base::Ptr{SDL2.SDL_Surface})::Union{Nothing,Matrix{UInt8}}
@@ -541,6 +555,11 @@ function bevel_emboss_from_bevel1(eff::EffectsModule.BevelEffect1)::EffectsModul
 end
 
 function apply_bevel_emboss_psd(base::Ptr{SDL2.SDL_Surface}, eff::EffectsModule.BevelEmbossEffect)::Ptr{SDL2.SDL_Surface}
+        @static if JulGame.WASM_BUILD
+            return nothing
+        else
+
+
     if base == C_NULL
         return C_NULL
     end
@@ -688,4 +707,6 @@ function apply_bevel_emboss_psd(base::Ptr{SDL2.SDL_Surface}, eff::EffectsModule.
     SDL2.SDL_FreeSurface(base_pad)
     SDL2.SDL_UnlockSurface(out)
     return out
+
+        end
 end

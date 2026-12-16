@@ -37,7 +37,9 @@ module SaveSystemModule
       max_backups::Int = 3,
       migrations::Dict{Int, Function} = Dict{Int, Function}(),
   )
-      mkpath(directory)
+      @static if !JulGame.WASM_BUILD
+          mkpath(directory)
+      end
       return SaveStore(directory, secret_key, version, max_backups, migrations)
   end
 
@@ -226,6 +228,9 @@ module SaveSystemModule
   end
 
   function delete_save(store::SaveStore, slot::String)::Bool
+      @static if JulGame.WASM_BUILD
+          return true
+      else
       try
           main_path = _slot_path(store, slot)
           isfile(main_path) && rm(main_path)
@@ -237,6 +242,7 @@ module SaveSystemModule
       catch e
           @warn "Failed to delete save slot '$slot': $e"
           return false
+      end
       end
   end
 
@@ -615,6 +621,9 @@ module SaveSystemModule
   end
 
   function write_node_save(store::SaveStore, slot::String, payload::JsonNode)::Bool
+      @static if JulGame.WASM_BUILD
+          return false
+      else
       try
           _rotate_node_backups!(store, slot)
           _write_node_file(_slot_path(store, slot), _envelope_node(store, payload))
@@ -623,9 +632,13 @@ module SaveSystemModule
           @warn "Failed to write save slot '$slot': $e"
           return false
       end
+      end
   end
 
   function read_node_save(store::SaveStore, slot::String)
+      @static if JulGame.WASM_BUILD
+          return SaveNotFound, json_null()
+      else
       main_path = _slot_path(store, slot)
       if isfile(main_path)
           envelope = _read_node_file(main_path)
@@ -652,6 +665,7 @@ module SaveSystemModule
           return SaveCorrupt, json_null()
       end
       return SaveNotFound, json_null()
+      end
   end
 
   function write_save(store::SaveStore, slot::String, payload::JsonNode)::Bool

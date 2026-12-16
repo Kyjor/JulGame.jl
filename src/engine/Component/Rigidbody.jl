@@ -35,6 +35,7 @@
     end
 
     function Component.update(this::InternalRigidbody, dt)
+        @static if !JulGame.WASM_BUILD
         if JGStaticModule.LIB_AVAILABLE
             ccall(
                 (:static_apply_forces, JGStaticModule.LIB_PATH),
@@ -59,6 +60,7 @@
             transform.position = newPosition
             this.velocity = newVelocity * velocityMultiplier
             this.acceleration = newAcceleration
+        end
         end
 
         if this.parent.collider != C_NULL

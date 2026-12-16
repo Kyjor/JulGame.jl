@@ -36,8 +36,19 @@ module ScreenButtonModule
             
             this.buttonDownSpritePath = buttonDownSpritePath
             this.buttonUpSpritePath = buttonUpSpritePath
-            this.buttonDownSprite = load_image_sdl(joinpath(JulGame.BasePath, "assets", "images"), buttonDownSpritePath)
-            this.buttonUpSprite = load_image_sdl(joinpath(JulGame.BasePath, "assets", "images"), buttonUpSpritePath)
+            @static if JulGame.WASM_BUILD
+                this.buttonDownSprite = Ptr{SDL2.SDL_Surface}(0)
+                this.buttonUpSprite = Ptr{SDL2.SDL_Surface}(0)
+                for spritePath in (buttonDownSpritePath, buttonUpSpritePath)
+                    loaded = JulGame.PlatformModule.load_rgba(joinpath(JulGame.BasePath, "assets", "images", spritePath))
+                    if loaded !== nothing
+                        JulGame.PlatformModule.store_image!(spritePath, loaded)
+                    end
+                end
+            else
+                this.buttonDownSprite = load_image_sdl(joinpath(JulGame.BasePath, "assets", "images"), buttonDownSpritePath)
+                this.buttonUpSprite = load_image_sdl(joinpath(JulGame.BasePath, "assets", "images"), buttonUpSpritePath)
+            end
             # TODO: if buttonUp/DownSpritePath is not found, use a default sprite
 
             this.anchor = deepcopy(UI.anchor_types)
@@ -166,6 +177,11 @@ module ScreenButtonModule
     end
 
     function UI.render(this::ScreenButton)
+        @static if JulGame.WASM_BUILD
+            JulGame.PlatformModule.draw_ui_image!(this.buttonUpSpritePath, this.position, this.size)
+            this.text != "" && JulGame.PlatformModule.draw_text!(this.text, this.position, this.fontSize, this.textColor)
+            return nothing
+        else
         if !this.isInitialized
             UI.initialize(this)
         end
@@ -226,9 +242,15 @@ module ScreenButtonModule
                 Ref(rect)
             ) == 0 "error rendering button text: $(unsafe_string(SDL2.SDL_GetError()))"
         end
+        end
     end
 
     function UI.initialize(this::ScreenButton)
+        @static if JulGame.WASM_BUILD
+            return nothing
+        else
+
+
         this.buttonDownTexture = CallSDLFunction(SDL2.SDL_CreateTextureFromSurface, JulGame.Renderer::Ptr{SDL2.SDL_Renderer}, this.buttonDownSprite)
         this.buttonUpTexture = CallSDLFunction(SDL2.SDL_CreateTextureFromSurface, JulGame.Renderer::Ptr{SDL2.SDL_Renderer}, this.buttonUpSprite)
         this.currentTexture = this.buttonUpTexture
@@ -272,7 +294,9 @@ module ScreenButtonModule
         end
 
         this.isInitialized = true
-    end
+    
+        end
+end
 
     """
     center_text_on_button(button::ScreenButton)
@@ -323,8 +347,10 @@ module ScreenButtonModule
     end
 
     function UI.set_color(this::ScreenButton; r::Int=255, g::Int=255, b::Int=255, a::Int=255)
-        #@debug "setting color to $(r), $(g), $(b), $(a)"
         this.color = (r%256, g%256, b%256, a%256)
+        @static if JulGame.WASM_BUILD
+            return nothing
+        else
         if this.buttonDownTexture !== _null_tex()
             #@debug "setting color of button down texture to $(r), $(g), $(b), $(a)"
             SDL2.SDL_SetTextureColorMod(this.buttonDownTexture, UInt8(clamp(this.color[1], 0, 255)), UInt8(clamp(this.color[2], 0, 255)), UInt8(clamp(this.color[3], 0, 255)));
@@ -334,6 +360,7 @@ module ScreenButtonModule
             #@debug "setting color of button up texture to $(r), $(g), $(b), $(a)"
             SDL2.SDL_SetTextureColorMod(this.buttonUpTexture, UInt8(clamp(this.color[1], 0, 255)), UInt8(clamp(this.color[2], 0, 255)), UInt8(clamp(this.color[3], 0, 255)));
             SDL2.SDL_SetTextureAlphaMod(this.buttonUpTexture, UInt8(clamp(this.color[4], 0, 255)));
+        end
         end
     end
 
@@ -373,6 +400,11 @@ module ScreenButtonModule
     end
 
     function load_image_sdl(fullPath::String, imagePath::String)
+        @static if JulGame.WASM_BUILD
+            return nothing
+        else
+
+
         if haskey(JulGame.IMAGE_CACHE, get_comma_separated_path(imagePath))
             raw_data = JulGame.IMAGE_CACHE[get_comma_separated_path(imagePath)]
             rw = SDL2.SDL_RWFromConstMem(pointer(raw_data), length(raw_data))
@@ -385,7 +417,9 @@ module ScreenButtonModule
         @debug "Loading image from disk, there are $(length(JulGame.IMAGE_CACHE)) images in cache"
 
         return CallSDLFunction(SDL2.IMG_Load, joinpath(fullPath, imagePath))
-    end
+    
+        end
+end
 
     function get_comma_separated_path(path::String)
         # Normalize the path to use forward slashes
@@ -401,6 +435,11 @@ module ScreenButtonModule
 
 
     function UI.destroy(this::ScreenButton)
+        @static if JulGame.WASM_BUILD
+            return nothing
+        else
+
+
         if this.buttonDownTexture !== _null_tex()
             SDL2.SDL_DestroyTexture(this.buttonDownTexture)
         end
@@ -416,7 +455,9 @@ module ScreenButtonModule
         this.currentTexture = _null_tex()
 
         JulGame.main_loop().scene.uiElements = filter(x -> x !== this, JulGame.main_loop().scene.uiElements)
-    end
+    
+        end
+end
 
     """
     UI.update_button_text(button::ScreenButton, new_text::String)
@@ -496,6 +537,11 @@ module ScreenButtonModule
     A pointer to the loaded font
     """
     function load_font_sdl(basePath::String, fontPath::String, fontSize::Int)
+        @static if JulGame.WASM_BUILD
+            return nothing
+        else
+
+
         if haskey(JulGame.FONT_CACHE, get_comma_separated_path(fontPath)) || fontPath == "Default" || fontPath == ""
             if fontPath == "Default" || fontPath == ""
                 raw_data = JulGame.BUILT_IN_ASSETS["Font"]
@@ -513,5 +559,7 @@ module ScreenButtonModule
         end
         @debug "Loading font from disk for button, there are $(length(JulGame.FONT_CACHE)) fonts in cache"
         return CallSDLFunction(SDL2.TTF_OpenFont, joinpath(basePath, fontPath), Math.TypeConversions.safe_int32_convert(fontSize))
-    end
+    
+        end
+end
 end

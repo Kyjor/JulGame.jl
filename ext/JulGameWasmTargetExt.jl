@@ -10,4 +10,13 @@ WasmTarget.@wasm_overlay @noinline function JulGame.PlatformModule.stage_pixels!
     return nothing
 end
 
+WasmTarget.@wasm_overlay @noinline function JulGame.PlatformModule.unstage_at!(dest::Vector{UInt8}, offset::Int32, n::Int32)
+    i = Int32(0)
+    while i < n
+        dest[Int(i) + 1] = WasmTarget.linear_mem_load_u8(offset + i)
+        i += Int32(1)
+    end
+    return nothing
+end
+
 end

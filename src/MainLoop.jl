@@ -17,6 +17,10 @@ module MainLoopModule
 	This function should be called when changing scenes, exiting the game, or stopping the game in editor mode.
 	"""
 	function cleanup_coroutines()
+		@static if JulGame.WASM_BUILD
+			empty!(JulGame.Coroutines)
+			return nothing
+		else
 		@debug "Cleaning up coroutines"
 		for coroutine in JulGame.Coroutines
 			if !istaskdone(coroutine.task)
@@ -28,6 +32,8 @@ module MainLoopModule
 			end
 		end
 		empty!(JulGame.Coroutines)
+		return nothing
+		end
 	end
 
 	export MainLoop, mark_input_layer_order_dirty!
@@ -153,10 +159,12 @@ module MainLoopModule
 		@debug "Initializing scripts and components"
 		initialize_scripts_and_components()
 
-		if !JulGame.IS_EDITOR && !JulGame.IS_WEB
+		@static if !JulGame.WASM_BUILD
+		if !JulGame.IS_EDITOR && !JulGame.IS_WEB && !JulGame.is_wasm_target()
 			@debug "Starting non editor loop"
 			full_loop(JulGame.main_loop())
 			return
+		end
 		end
 	end
 	
@@ -167,10 +175,12 @@ module MainLoopModule
 
         initialize_scripts_and_components()
         
+        @static if !JulGame.WASM_BUILD
         if !JulGame.IS_EDITOR
 			@debug "Starting non editor loop"
             full_loop(this)
             return
+        end
         end
     end
 
@@ -284,7 +294,10 @@ module MainLoopModule
 	end
 
 	function initialize_scripts_and_components()
-		this::MainLoop = MAIN
+		@static if JulGame.WASM_BUILD
+			JulGame.PlatformModule.host_log("init-components")
+		end
+		this = JulGame.main_loop()
 		scripts = Script[]
 		for entity in this.scene.entities
 			for script in entity.scripts
@@ -293,16 +306,36 @@ module MainLoopModule
 		end
 
 		if !this.isGameModeRunningInEditor
+			uiIndex = 0
 			for uiElement in this.scene.uiElements
-				call_ui_initialize(this, uiElement)
+				uiIndex += 1
+				@static if JulGame.WASM_BUILD
+					JulGame.PlatformModule.host_log("ui-init " * string(uiIndex))
+				end
+				try
+					call_ui_initialize(this, uiElement)
+				catch e
+					JulGame.log_exception("Failed to initialize UI", e)
+				end
 			end
+		end
+		@static if JulGame.WASM_BUILD
+			JulGame.PlatformModule.host_log("ui-inited")
 		end
 
 		this.spriteLayers = build_sprite_layers()
+		@static if JulGame.WASM_BUILD
+			JulGame.PlatformModule.host_log("layers")
+		end
 
 		if !JulGame.IS_EDITOR || this.isGameModeRunningInEditor
 
+			scriptIndex = 0
 			for script in scripts
+				scriptIndex += 1
+				@static if JulGame.WASM_BUILD
+					JulGame.PlatformModule.host_log("init-script " * string(scriptIndex))
+				end
 				try
 					call_script_initialize(this, script)
 				catch e
@@ -336,6 +369,9 @@ module MainLoopModule
 				push!(JulGame.main_loop().scene.colliders, entity.collider)
 			end
 		end 
+		@static if JulGame.WASM_BUILD
+			JulGame.PlatformModule.host_log("bodies")
+		end
 	end
 
 export change_scene
@@ -348,7 +384,7 @@ Change the scene to the specified `sceneFileName`. This function destroys the cu
 - `sceneFileName::String`: The name of the scene file to load.
 """
 function JulGame.change_scene(sceneFileName::String)
-	JulGame.IS_CHANGING_SCENE = true
+	JulGame.set_changing_scene!(true)
 	this::MainLoop = MAIN
 	@debug "Changing scene to: $(sceneFileName)"
 	this.close = true
@@ -439,7 +475,7 @@ function JulGame.change_scene(sceneFileName::String)
 	if JulGame.IS_EDITOR
 		initialize_new_scene(this)
 	end
-	JulGame.IS_CHANGING_SCENE = false
+	JulGame.set_changing_scene!(false)
 end
 
 """
@@ -619,18 +655,22 @@ Parameters:
 end
 
 function game_loop(this::MainLoop, startTime::Ref{UInt64} = Ref(UInt64(0)), lastPhysicsTime::Ref{UInt64} = Ref(UInt64(0)), windowPos::Math.Vector2 = Math.Vector2(0,0), windowSize::Math.Vector2 = Math.Vector2(0,0))
-	JulGame.FrameCount += 1
+	JulGame.bump_frame!()
+	@static if !JulGame.WASM_BUILD
 	if this.shouldChangeScene && !JulGame.IS_EDITOR
 		this.shouldChangeScene = false
 		initialize_new_scene(this)
 		return
 	end
+	end
 	try
 			# Upload any effect textures finished by the async prewarm worker
-			if !JulGame.IS_EDITOR
-				Component.SpriteModule.pump_effect_prewarm!()
-				UI.TextBoxModule.pump_text_effect_prewarm!()
-				UI.UIImageModule.pump_effect_bakes!()
+			@static if !JulGame.WASM_BUILD
+				if !JulGame.IS_EDITOR
+					Component.SpriteModule.pump_effect_prewarm!()
+					UI.TextBoxModule.pump_text_effect_prewarm!()
+					UI.UIImageModule.pump_effect_bakes!()
+				end
 			end
 			lastStartTime = startTime[]
 			startTime[] = JulGame.PlatformModule.performance_counter()
@@ -672,7 +712,9 @@ function game_loop(this::MainLoop, startTime::Ref{UInt64} = Ref(UInt64(0)), last
 			if !JulGame.IS_EDITOR || this.isGameModeRunningInEditor
 				currentPhysicsTime = JulGame.PlatformModule.ticks_ms()
 				deltaTime = (currentPhysicsTime - lastPhysicsTime[]) / 1000.0
-				JulGame.DELTA_TIME = deltaTime
+				@static if !JulGame.WASM_BUILD
+					JulGame.DELTA_TIME = deltaTime
+				end
 				if this.testMode
 					this.currentTestTime += deltaTime
 				end
@@ -760,20 +802,14 @@ function game_loop(this::MainLoop, startTime::Ref{UInt64} = Ref(UInt64(0)), last
 			uiRenderingOrder = Tuple{Int, Union{JulGame.IUIElement, JulGame.RenderFunction}}[]
 			canvases = UI.CanvasModule.Canvas[]
 			for uiElement in this.scene.uiElements
-				if uiElement isa UI.CanvasModule.Canvas
-					push!(canvases, uiElement)
-				end
-			end
-			immediate_scene_skip = UI.ImmediateUIModule.immediate_ui_managed_scene_skip_ids()
-			for uiElement in this.scene.uiElements
-				if Base.objectid(uiElement) in immediate_scene_skip
-					continue
-				end
-				# TODO: Only render UI elements that are not children of a Canvas
-				# Canvas children will be rendered by their parent Canvas
-				#if uiElement.parent === nothing || !isa(uiElement.parent, UI.Canvas)
+				try
+					if uiElement isa UI.CanvasModule.Canvas
+						push!(canvases, uiElement)
+					end
 					push!(uiRenderingOrder, (uiElement.layer, uiElement))
-				#end
+				catch e
+					JulGame.log_exception("ui order", e)
+				end
 			end
 			render_functions_to_call = filter(x -> !x.isWorldEntity, JulGame.RENDER_FUNCTIONS)
 			filter!(x -> x.isWorldEntity, JulGame.RENDER_FUNCTIONS)
@@ -788,6 +824,7 @@ function game_loop(this::MainLoop, startTime::Ref{UInt64} = Ref(UInt64(0)), last
 			sort!(uiRenderingOrder, by = x -> x[1])
 			for i = eachindex(uiRenderingOrder)
 				try
+					@static if !JulGame.WASM_BUILD
 					skipCanvasChild = false
 					for canvas in canvases
 						if uiRenderingOrder[i][2] in canvas.children && !canvas.isActive
@@ -798,9 +835,12 @@ function game_loop(this::MainLoop, startTime::Ref{UInt64} = Ref(UInt64(0)), last
 					if skipCanvasChild
 						continue
 					end
+					end
 					tgt = uiRenderingOrder[i][2]
 					if tgt isa JulGame.RenderFunction
-						tgt.function_to_call()
+						@static if !JulGame.WASM_BUILD
+							tgt.function_to_call()
+						end
 					else
 						JulGame.dispatch(JulGame.render, tgt::JulGame.IUIElement)
 					end
@@ -925,7 +965,9 @@ function game_loop(this::MainLoop, startTime::Ref{UInt64} = Ref(UInt64(0)), last
 				rendercount += 1
 			item = renderOrder[i][2]
 			if item isa JulGame.RenderFunction
-				item.function_to_call()
+				@static if !JulGame.WASM_BUILD
+					item.function_to_call()
+				end
 			else
 				Component.draw(item, camera)
 			end

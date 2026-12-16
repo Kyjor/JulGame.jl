@@ -26,7 +26,7 @@
             this.animations = animations
             this.currentAnimation = length(this.animations) > 0 ? this.animations[1] : nothing
             this.lastFrame = 0
-            this.lastUpdate = SDL2.SDL_GetTicks()
+            this.lastUpdate = @static JulGame.WASM_BUILD ? UInt64(0) : UInt64(SDL2.SDL_GetTicks())
             this.parent = parent
             this.sprite = nothing
             this.playOnce = false
@@ -36,6 +36,7 @@
     end
 
     function Component.update(this::InternalAnimator, currentRenderTime::UInt32)
+        @static if !JulGame.WASM_BUILD
         if JGStaticModule.LIB_AVAILABLE
             ccall(
                 (:static_update, JGStaticModule.LIB_PATH),
@@ -69,6 +70,7 @@
                     frameCount :
                     ((this.lastFrame - 1) % frameCount) + 1
             end
+        end
         end
 
         if !isempty(this.currentAnimation.framePaths)

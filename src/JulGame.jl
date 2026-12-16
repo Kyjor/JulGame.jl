@@ -78,6 +78,51 @@ module JulGame
     
     BasePath::String = ""
     export BasePath
+
+    function set_base_path!(path::String)
+        global BasePath
+        BasePath = path
+        return nothing
+    end
+
+    function set_web!(value::Bool)
+        global IS_WEB
+        IS_WEB = value
+        return nothing
+    end
+
+    function bump_frame!()
+        global FrameCount
+        FrameCount += 1
+        return FrameCount
+    end
+
+    function set_main!(main)
+        global MAIN
+        MAIN = main
+        return nothing
+    end
+
+    function set_script_module!(mod::Module)
+        global ScriptModule
+        ScriptModule = mod
+        return nothing
+    end
+
+    function set_debug!(value::Bool)
+        global IS_DEBUG
+        IS_DEBUG = value
+        return nothing
+    end
+
+    function set_changing_scene!(value::Bool)
+        # Nothing in the web build reads this flag. A global that is only written is rejected.
+        @static if !WASM_BUILD
+            global IS_CHANGING_SCENE
+            IS_CHANGING_SCENE = value
+        end
+        return nothing
+    end
     
     Renderer::Ptr{SDL2.LibSDL2.SDL_Renderer} = Ptr{SDL2.LibSDL2.SDL_Renderer}(C_NULL)
     export Renderer

@@ -27,11 +27,14 @@ export ICanvas
 function as_entity end
 function as_sprite end
 function as_collider end
+# Defined beside `Entity`. A typeassert from `IEntity` to `Entity` is an uncatchable trap on wasm.
+function read_entity_field end
+function attach_script_parent! end
 
 # Inlined, and the nullable unions too: `entity.transform` where `entity` is `Union{Nothing, IEntity}` (or the
 # `Ptr{Nothing}` null some components use) is otherwise a call `juliac --trim` cannot resolve.
 Base.@constprop :aggressive @inline function Base.getproperty(entity::IEntity, property::Symbol)
-    return getfield(as_entity(entity), property)
+    return read_entity_field(entity, property)
 end
 
 Base.@constprop :aggressive @inline function Base.setproperty!(entity::IEntity, property::Symbol, value)
@@ -40,7 +43,7 @@ Base.@constprop :aggressive @inline function Base.setproperty!(entity::IEntity, 
 end
 
 Base.@constprop :aggressive @inline function Base.getproperty(entity::Union{Nothing, IEntity, Ptr{Nothing}}, property::Symbol)
-    return getproperty(entity::IEntity, property)
+    return read_entity_field(entity, property)
 end
 
 Base.@constprop :aggressive @inline function Base.setproperty!(entity::Union{Nothing, IEntity, Ptr{Nothing}}, property::Symbol, value)

@@ -84,6 +84,25 @@ module InputModule
                 push!(this.scanCodes, (Int32(m), String(SubString(codeString, 14, length(codeString)))))
             end
 
+            @static if JulGame.WASM_BUILD
+                this.joystick = C_NULL
+                this.numAxes = 0
+                this.numButtons = 0
+                this.numHats = 0
+                this.jaxis = C_NULL
+                this.xDir = 0
+                this.yDir = 0
+                this.button = 0
+                this.prevGamepadButton = false
+                this.prevXDir = 0
+                this.prevYDir = 0
+                this.cursorBank = Dict{String, SDL2.SDL_SystemCursor}()
+                this.defaultCursor = C_NULL
+                this.isTestButtonClicked = false
+                this.simulatedClickPosition = nothing
+                this.pending_sdl_events = SDL2.SDL_Event[]
+                return this
+            else
             SDL2.SDL_Init(UInt64(SDL2.SDL_INIT_JOYSTICK))
             this.joystick = C_NULL
             if SDL2.SDL_NumJoysticks() < 1
@@ -125,6 +144,7 @@ module InputModule
             this.pending_sdl_events = SDL2.SDL_Event[]
 
             return this
+            end
         end
     end
 
@@ -538,7 +558,7 @@ module InputModule
             end
             if evt.type == SDL2.SDL_KEYDOWN && evt.key.keysym.scancode == SDL2.SDL_SCANCODE_F3
                 this.debug = !this.debug
-                JulGame.IS_DEBUG = !JulGame.IS_DEBUG
+                JulGame.set_debug!(!JulGame.IS_DEBUG)
             end
 
             # Keyboard state only changes on key events; scanning ~300 scancodes

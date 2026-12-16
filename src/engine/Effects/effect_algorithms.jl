@@ -16,6 +16,11 @@ module EffectAlgorithmsModule
 
     """Source-over src onto dst. Zero-alpha source pixels are left unchanged."""
     function blit_over!(dst::Ptr{SDL2.SDL_Surface}, src::Ptr{SDL2.SDL_Surface}, dx::Int, dy::Int)
+        @static if JulGame.WASM_BUILD
+            return nothing
+        else
+
+
         dst == C_NULL && return
         src == C_NULL && return
         SDL2.SDL_LockSurface(dst) != 0 && return
@@ -67,7 +72,9 @@ module EffectAlgorithmsModule
         end
         SDL2.SDL_UnlockSurface(src)
         SDL2.SDL_UnlockSurface(dst)
-    end
+    
+        end
+end
 
     """
         create_outer_glow_surface(base::Ptr{SDL2.SDL_Surface}, radius::Int, color::NTuple{4, Int})
@@ -76,6 +83,11 @@ module EffectAlgorithmsModule
     Returns a new surface with the glow applied.
     """
     function create_outer_glow_surface(base::Ptr{SDL2.SDL_Surface}, radius::Int, color::NTuple{4, Int}, force_white::Bool=false, fade_amount::Float64=1.0, fade_curve::Float64=1.0)
+        @static if JulGame.WASM_BUILD
+            return nothing
+        else
+
+
         if radius <= 0 || base == C_NULL
             return base
         end
@@ -249,7 +261,9 @@ module EffectAlgorithmsModule
         blit_over!(glow_surface, base, radius * 2, radius * 2)
 
         return glow_surface
-    end
+    
+        end
+end
 
     """
         create_inner_glow_surface(base::Ptr{SDL2.SDL_Surface}, radius::Int, color::NTuple{4, Int})
@@ -257,6 +271,11 @@ module EffectAlgorithmsModule
     Creates an inner glow effect by eroding the text and creating a glow from edges inward.
     """
     function create_inner_glow_surface(base::Ptr{SDL2.SDL_Surface}, radius::Int, color::NTuple{4, Int})
+        @static if JulGame.WASM_BUILD
+            return nothing
+        else
+
+
         if radius <= 0 || base == C_NULL
             return base
         end
@@ -357,9 +376,16 @@ module EffectAlgorithmsModule
         SDL2.SDL_UnlockSurface(result_surface)
         
         return result_surface
-    end
+    
+        end
+end
 
     function stroke_expand_surface!(base::Ptr{SDL2.SDL_Surface}, width::Int, color::NTuple{4, Int})
+        @static if JulGame.WASM_BUILD
+            return nothing
+        else
+
+
         if width <= 0
             return base
         end
@@ -408,7 +434,9 @@ module EffectAlgorithmsModule
         offset_blit!(stroke_surface, base, width, width)
         
         return stroke_surface
-    end
+    
+        end
+end
 
     """
         apply_bevel_effect(base::Ptr{SDL2.SDL_Surface}, depth::Int, angle::Float64, highlight_color::NTuple{4,Int}, shadow_color::NTuple{4,Int})
@@ -1129,6 +1157,11 @@ module EffectAlgorithmsModule
     Applies a gradient fill to the text.
     """
     function apply_gradient_effect(base::Ptr{SDL2.SDL_Surface}, gradient_type, stops::Vector, angle::Float64)
+        @static if JulGame.WASM_BUILD
+            return nothing
+        else
+
+
         if isempty(stops) || base == C_NULL
             return base
         end
@@ -1240,7 +1273,9 @@ module EffectAlgorithmsModule
         SDL2.SDL_FreeSurface(gradient_surface)
         
         return result !== C_NULL ? result : base
-    end
+    
+        end
+end
 
     function interpolate_gradient_color(stops::Vector{Tuple{Float64, NTuple{4, Int}}}, t::Float64)::UInt32
         if isempty(stops)
@@ -1288,6 +1323,11 @@ module EffectAlgorithmsModule
     Applies a texture pattern to fill the text.
     """
     function apply_texture_fill(base::Ptr{SDL2.SDL_Surface}, texture_path::String, tile::Bool, blend_mode, opacity::Int)
+        @static if JulGame.WASM_BUILD
+            return nothing
+        else
+
+
         if isempty(texture_path) || base == C_NULL
             return base
         end
@@ -1438,7 +1478,9 @@ module EffectAlgorithmsModule
         SDL2.SDL_FreeSurface(texture_rgba)
         
         return result
-    end
+    
+        end
+end
 
     """
         apply_rough_edge(base::Ptr{SDL2.SDL_Surface}, amount::Int, seed::Int, erosion::Bool)
@@ -1447,6 +1489,11 @@ module EffectAlgorithmsModule
     Perfect for grunge, stone, or weathered text effects.
     """
     function apply_rough_edge(base::Ptr{SDL2.SDL_Surface}, amount::Int, seed::Int, erosion::Bool)
+        @static if JulGame.WASM_BUILD
+            return nothing
+        else
+
+
         if amount <= 0 || base == C_NULL
             return base
         end
@@ -1586,7 +1633,9 @@ module EffectAlgorithmsModule
         SDL2.SDL_UnlockSurface(result)
         
         return result
-    end
+    
+        end
+end
     
     """
         apply_invert_effect(base::Ptr{SDL2.SDL_Surface}, effect::EffectsModule.InvertEffect)
@@ -1594,6 +1643,11 @@ module EffectAlgorithmsModule
     Applies color inversion effect to a surface.
     """
     function apply_invert_effect(base::Ptr{SDL2.SDL_Surface}, effect::EffectsModule.InvertEffect)
+        @static if JulGame.WASM_BUILD
+            return nothing
+        else
+
+
         if base == C_NULL
             return base
         end
@@ -1646,7 +1700,9 @@ module EffectAlgorithmsModule
         SDL2.SDL_UnlockSurface(result)
         
         return result
-    end
+    
+        end
+end
     
     """
         apply_gaussian_blur(surface::Ptr{SDL2.SDL_Surface}, blur_radius::Int)
@@ -1995,6 +2051,11 @@ module EffectAlgorithmsModule
     end
 
     function _load_nibble_stamp(path::String)::Ptr{SDL2.SDL_Surface}
+        @static if JulGame.WASM_BUILD
+            return nothing
+        else
+
+
         candidates = (
             joinpath(JulGame.BasePath, "assets", "images", path),
             joinpath(JulGame.BasePath, "assets", "textures", path),
@@ -2006,12 +2067,19 @@ module EffectAlgorithmsModule
             surf != C_NULL && return surf
         end
         return C_NULL
-    end
+    
+        end
+end
 
     """
     Desaturate, darken, dirt-tint, and lightly noise opaque pixels.
     """
     function apply_fray_tint(base::Ptr{SDL2.SDL_Surface}, effect::EffectsModule.FrayTintEffect)
+        @static if JulGame.WASM_BUILD
+            return nothing
+        else
+
+
         if base == C_NULL
             return base
         end
@@ -2087,7 +2155,9 @@ module EffectAlgorithmsModule
 
         SDL2.SDL_UnlockSurface(result)
         return result
-    end
+    
+        end
+end
 
     """
     Stamp nibble masks onto `base` using stamp alpha as the bite silhouette.
@@ -2096,6 +2166,11 @@ module EffectAlgorithmsModule
     Placement is deterministic from `effect.seed`.
     """
     function apply_nibble_overlay(base::Ptr{SDL2.SDL_Surface}, effect::EffectsModule.NibbleOverlayEffect)
+        @static if JulGame.WASM_BUILD
+            return nothing
+        else
+
+
         if base == C_NULL || effect.count <= 0 || isempty(effect.texture_paths)
             return base
         end
@@ -2285,5 +2360,7 @@ module EffectAlgorithmsModule
             SDL2.SDL_FreeSurface(s)
         end
         return result
-    end
+    
+        end
+end
 end

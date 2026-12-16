@@ -21,17 +21,19 @@ module SceneBuilderModule
             this = new()  
 
             this.scene = sceneFileName
-            this.srcPath = srcPath 
+            this.srcPath = srcPath
             this.type = type
-            path = Base.load_path()[1]
-            JulGame.IS_PACKAGE_COMPILED = occursin("share", path) && occursin("Project.toml", path)
-            if Sys.isapple() && JulGame.IS_PACKAGE_COMPILED
-                srcPath = joinpath(join(split(path, "/")[1:findfirst(x -> x == "Build", split(path, "/"))], "/"))
+            @static if !JulGame.WASM_BUILD
+                path = Base.load_path()[1]
+                JulGame.IS_PACKAGE_COMPILED = occursin("share", path) && occursin("Project.toml", path)
+                if Sys.isapple() && JulGame.IS_PACKAGE_COMPILED
+                    srcPath = joinpath(join(split(path, "/")[1:findfirst(x -> x == "Build", split(path, "/"))], "/"))
+                end
             end
 
-            JulGame.BasePath = srcPath
+            JulGame.set_base_path!(srcPath)
             if type == "Web"
-                JulGame.IS_WEB = true
+                JulGame.set_web!(true)
             end
 
             return this
@@ -62,22 +64,34 @@ module SceneBuilderModule
         isFullscreen::Bool = get(config, "Fullscreen", DEFAULT_CONFIG["Fullscreen"]) == "1"
         isVsyncEnabled::Bool = get(config, "Vsync", DEFAULT_CONFIG["Vsync"]) == "1"
 
-        JulGame.MAIN = main
-        JulGame.main_loop().testMode = get(ENV, "TEST_MODE", "false") == "true"
-        JulGame.main_loop().testLength = parse(Float64, get(ENV, "TEST_LENGTH", "20.0"))
+        JulGame.set_main!(main)
+        @static if JulGame.WASM_BUILD
+            JulGame.main_loop().testMode = false
+            JulGame.main_loop().testLength = 20.0
+        else
+            JulGame.main_loop().testMode = get(ENV, "TEST_MODE", "false") == "true"
+            JulGame.main_loop().testLength = parse(Float64, get(ENV, "TEST_LENGTH", "20.0"))
+        end
         JulGame.main_loop().currentTestTime = 0.0
         JulGame.main_loop().level = this
         JulGame.main_loop().scene.name = split(this.scene, ".")[1]
 
-        if size == Math.Vector2()
-			displayMode = SDL2.SDL_DisplayMode[SDL2.SDL_DisplayMode(0x12345678, 800, 600, 60, C_NULL)]
-			SDL2.SDL_GetCurrentDisplayMode(0, pointer(displayMode))
-			size = Math.Vector2(displayMode[1].w, displayMode[1].h)
-		end
+        @static if JulGame.WASM_BUILD
+            if size == Math.Vector2()
+                size = Math.Vector2(1280, 720)
+            end
+        else
+            if size == Math.Vector2()
+                displayMode = SDL2.SDL_DisplayMode[SDL2.SDL_DisplayMode(0x12345678, 800, 600, 60, C_NULL)]
+                SDL2.SDL_GetCurrentDisplayMode(0, pointer(displayMode))
+                size = Math.Vector2(displayMode[1].w, displayMode[1].h)
+            end
+        end
         
         
         scene::Union{SceneData, Nothing} = nothing
-        if !JulGame.IS_EDITOR && !JulGame.IS_WEB
+        @static if !JulGame.WASM_BUILD
+        if !JulGame.IS_EDITOR && !JulGame.IS_WEB && !JulGame.is_wasm_target()
             # Initialize window manager
             windowCreated = JulGame.WindowManagerModule.create_window(windowName, size, isFullscreen, isResizable)
             if !windowCreated
@@ -157,6 +171,7 @@ module SceneBuilderModule
                 JulGame.WindowManagerModule.set_window_icon(iconPath)
             end
         end
+        end
 
         if scene === nothing
             scene = deserialize_scene(joinpath(BasePath, "scenes", this.scene))
@@ -170,9 +185,11 @@ module SceneBuilderModule
         JulGame.main_loop().scene.uiElements = scene.uiElements
         JulGame.main_loop().scene.camera = scene.camera
         
-        if !JulGame.IS_EDITOR && !JulGame.IS_WEB
-            @debug "Setting logical size to $(JulGame.main_loop().scene.camera.size.x)x$(JulGame.main_loop().scene.camera.size.y)"
-            SDL2.SDL_RenderSetLogicalSize(JulGame.Renderer, JulGame.main_loop().scene.camera.size.x, JulGame.main_loop().scene.camera.size.y)
+        @static if !JulGame.WASM_BUILD
+            if !JulGame.IS_EDITOR && !JulGame.IS_WEB && !JulGame.is_wasm_target()
+                @debug "Setting logical size to $(JulGame.main_loop().scene.camera.size.x)x$(JulGame.main_loop().scene.camera.size.y)"
+                SDL2.SDL_RenderSetLogicalSize(JulGame.Renderer, JulGame.main_loop().scene.camera.size.x, JulGame.main_loop().scene.camera.size.y)
+            end
         end
         
         JulGame.main_loop().scene.rigidbodies = InternalRigidbody[]
@@ -318,21 +335,33 @@ module SceneBuilderModule
 
         for entity in JulGame.main_loop().scene.entities
             for spec in entity.pendingScripts
+                @static if JulGame.WASM_BUILD
+                    JulGame.PlatformModule.host_log("script " * entity.name * " " * spec.name)
+                end
                 @debug String("Adding script: $(spec.name) to entity: $(entity.name)")
                 try
                     newScript = build_script(spec)
                     push!(entity.scripts, newScript)
-                    newScript.parent = entity
+                    JulGame.attach_script_parent!(newScript, entity)
                 catch e
                     JulGame.log_exception("Failed to add script $(spec.name) to entity $(entity.name)", e)
                 end
             end
             empty!(entity.pendingScripts)
         end
+        @static if JulGame.WASM_BUILD
+            JulGame.PlatformModule.host_log("scripts-done")
+        end
     end
 
     function build_script(spec::ScriptSpec)::JulGame.Script
+        @static if JulGame.WASM_BUILD
+            JulGame.PlatformModule.host_log("ctor " * spec.name)
+        end
         script = construct_script(spec.name)
+        @static if JulGame.WASM_BUILD
+            JulGame.PlatformModule.host_log("fields " * spec.name)
+        end
         fields = spec.fields
         if fields.kind == SceneJSON.JObject
             for (key, value) in zip(fields.keys, fields.items)
@@ -448,7 +477,7 @@ module SceneBuilderModule
                 ccall(:jl_module_usings, Any, (Any,), getfield(Main, Symbol("$(JulGame.ProjectModule)")))
             )
             if scripts_mod !== nothing && length(scripts_mod) > 0
-                JulGame.ScriptModule = scripts_mod[1]
+                JulGame.set_script_module!(scripts_mod[1])
                 project_scripts_found = true
             end
         end
@@ -484,7 +513,18 @@ module SceneBuilderModule
         @debug "Parsing config at $(JulGame.BasePath)"
         filename = joinpath(JulGame.BasePath, "config.julgame")
         config = copy(DEFAULT_CONFIG)
-        
+        @static if JulGame.WASM_BUILD
+            raw = JulGame.PlatformModule.read_bytes(filename)
+            if !isempty(raw)
+                for line in split(String(raw), "\n")
+                    parts = split(line, "=", limit = 2)
+                    if length(parts) == 2
+                        config[strip(parts[1])] = strip(parts[2])
+                    end
+                end
+            end
+            return config
+        else
         if isfile(filename)
             for line in eachline(filename)
                 # Split the line at the '=' character
@@ -498,8 +538,9 @@ module SceneBuilderModule
         end
 
         write_config(filename, config)
-        
+
         return config
+        end
     end
 
     function fill_in_config(config)

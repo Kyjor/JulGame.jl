@@ -30,8 +30,7 @@ mutable struct UIElementInstance
     
     # rendering
     color::NTuple{4, Int}
-    
-    
+
     function UIElementInstance()
         this = new()
 
@@ -43,6 +42,15 @@ mutable struct UIElementInstance
         
         return this
     end
+end
+
+function _is_instance_field(property::Symbol)::Bool
+    return property === :id || property === :name || property === :anchor || property === :anchorOffset ||
+        property === :isWorldEntity || property === :layer || property === :parent || property === :position ||
+        property === :rotation || property === :size || property === :originalSize || property === :clickEvents ||
+        property === :hoverEnterEvents || property === :hoverExitEvents || property === :forceClickCheck ||
+        property === :ignoreInputEvents || property === :isActive || property === :isHovered ||
+        property === :persistentBetweenScenes || property === :color
 end
 
 """Shared state of a UI element. Every concrete element embeds one as its `base` field."""
@@ -97,25 +105,17 @@ end
 end
 
 Base.@constprop :aggressive @inline function Base.getproperty(element::JulGame.IUIElement, property::Symbol)
-    if isconcretetype(typeof(element))
-        if hasfield(UIElementInstance, property)
-            inst = getfield(element, :base)::UIElementInstance
-            if property === :isHovered && !getfield(inst, :isActive)
-                return false
-            end
-            return getfield(inst, property)
-        end
-        return getfield(element, property)
-    end
+    # Always the concrete switch. `getfield` on an element only known as `IUIElement` is a wasm trap,
+    # and a `where T <: IUIElement` method here overflows inference.
     return _ui_getproperty(JulGame.ErasedTarget(element), Val(property))
 end
 
 Base.@constprop :aggressive @inline function Base.getproperty(element::Union{Nothing, JulGame.IUIElement}, property::Symbol)
-    return getproperty(element::JulGame.IUIElement, property)
+    return _ui_getproperty(JulGame.ErasedTarget(element), Val(property))
 end
 
 Base.@constprop :aggressive @inline function Base.setproperty!(element::Union{Nothing, JulGame.IUIElement}, property::Symbol, value)
-    setproperty!(element::JulGame.IUIElement, property, value)
+    JulGame.dispatch_over_subtypes(set_ui_property!, Val{JulGame.IUIElement}(), JulGame.ErasedTarget(element), property, value)
     return value
 end
 
@@ -127,7 +127,7 @@ Base.@constprop :aggressive @inline function Base.setproperty!(element::JulGame.
 end
 
 function set_ui_property!(element::JulGame.IUIElement, property::Symbol, value)
-    if hasfield(UIElementInstance, property)
+    if _is_instance_field(property)
         inst = ui_instance(element)
         if property === :isHovered
             prev = getfield(inst, :isHovered)
@@ -248,16 +248,31 @@ end
 
 # Inlined so that a call on an element only known as `IUIElement` is resolved by `juliac --trim`.
 # Build the callback directly. `push!` into `Vector{ClickCallback}` would `convert`, which trim misses.
-@inline function UI.add_click_event(this::JulGame.IUIElement, event::C) where {C}
-    push!(this.clickEvents, event isa JulGame.ClickCallback ? event : JulGame.ClickCallback(event))
+Base.@constprop :aggressive @inline function _push_ui_callback!(element, property::Symbol, event, ::Type{Cb}) where {Cb}
+    @static if JulGame.WASM_BUILD
+        JulGame.PlatformModule.host_log("cb-get")
+    end
+    events = _ui_getproperty(JulGame.ErasedTarget(element), Val(property))
+    @static if JulGame.WASM_BUILD
+        JulGame.PlatformModule.host_log("cb-got")
+    end
+    push!(events, event isa Cb ? event : Cb(event))
+    @static if JulGame.WASM_BUILD
+        JulGame.PlatformModule.host_log("cb-push")
+    end
+    return nothing
 end
 
-@inline function UI.add_hover_enter_event(this::JulGame.IUIElement, event::C) where {C}
-    push!(this.hoverEnterEvents, event isa JulGame.HoverCallback ? event : JulGame.HoverCallback(event))
+@inline function UI.add_click_event(this, event::C) where {C}
+    _push_ui_callback!(this, :clickEvents, event, JulGame.ClickCallback)
 end
 
-@inline function UI.add_hover_exit_event(this::JulGame.IUIElement, event::C) where {C}
-    push!(this.hoverExitEvents, event isa JulGame.HoverCallback ? event : JulGame.HoverCallback(event))
+@inline function UI.add_hover_enter_event(this, event::C) where {C}
+    _push_ui_callback!(this, :hoverEnterEvents, event, JulGame.HoverCallback)
+end
+
+@inline function UI.add_hover_exit_event(this, event::C) where {C}
+    _push_ui_callback!(this, :hoverExitEvents, event, JulGame.HoverCallback)
 end
 
 function UI.handle_event(@nospecialize(this::Union{JulGame.IUIElement, JulGame.IEntity}), evt, x, y)
@@ -282,9 +297,13 @@ function UI.handle_event(@nospecialize(this::Union{JulGame.IUIElement, JulGame.I
 end
 
 function UI.handle_hover_event(this::JulGame.IUIElement, isEntering::Bool)
+    @static if JulGame.WASM_BUILD
+        return
+    else
     events = isEntering ? this.hoverEnterEvents : this.hoverExitEvents
     for event in events
         event()
+    end
     end
     key = isEntering ? :hover_dispatch_enter_invocations : :hover_dispatch_exit_invocations
 end

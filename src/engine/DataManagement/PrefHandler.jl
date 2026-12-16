@@ -16,6 +16,9 @@ module PrefHandlerModule
     -  Returns a UTF-8 string of the user directory in platform-dependent notation. NULL if there's a problem (creating directory failed, etc.).
     """
     function get_pref_path(org::String, app::String; file_name::String="", create_dir::Bool=true)
+        @static if JulGame.WASM_BUILD
+            return file_name
+        else
         path = SDL2.SDL_GetPrefPath(org, app)
         path_str = path == C_NULL ? "" : unsafe_string(path)
 
@@ -35,5 +38,6 @@ module PrefHandlerModule
 
         @debug "pref path: $(path_str)"
         return path_str
+        end
     end
 end

@@ -44,43 +44,61 @@ module EntityModule
         forceClickCheck::Bool
         ignoreInputEvents::Bool
 
-        function Entity(name::String = "New entity", id::String = JulGame.generate_uuid(), transform::Transform = Transform(); clickEvents = ClickCallback[], forceClickCheck::Bool = false, ignoreInputEvents::Bool = false)
-            this = new()
-
-            this.id = id
-            this.name = name
-            this.animator = C_NULL
-            this.collider = C_NULL
-            this.isActive = true
-            this.scripts = JulGame.Script[]
-            this.pendingScripts = ScriptSpec[]
-            this.transform = transform
-            this.transform.parent = this
-            this.shape = C_NULL
-            this.soundSource = C_NULL
-            this.sprite = C_NULL
-            this.persistentBetweenScenes = false
-            this.rigidbody = C_NULL
-            this.parent = nothing
-            this.isHovered = false
-            this.clickEvents = clickEvents
-            this.hoverEnterEvents = HoverCallback[]
-            this.hoverExitEvents = HoverCallback[]
-            this.forceClickCheck = forceClickCheck
-            this.ignoreInputEvents = ignoreInputEvents
-
-            return this
+        function Entity(name::String, id::String, transform::Transform)
+            entity = new(
+                id,
+                name,
+                true,
+                false,
+                transform,
+                JulGame.Script[],
+                ScriptSpec[],
+                nothing,
+                C_NULL,
+                C_NULL,
+                C_NULL,
+                C_NULL,
+                C_NULL,
+                C_NULL,
+                ClickCallback[],
+                HoverCallback[],
+                HoverCallback[],
+                false,
+                false,
+                false,
+            )
+            transform.parent = entity
+            return entity
         end
     end
+
+    Entity(name::String, id::String) = Entity(name, id, Transform())
+    Entity(name::String) = Entity(name, JulGame.generate_uuid(), Transform())
+    Entity() = Entity("New entity", JulGame.generate_uuid(), Transform())
 
     JulGame.as_entity(entity::Entity)::Entity = entity
     # `IEntity` is abstract, so the typeassert has to be inlined into the caller for `juliac --trim` to see `Entity`.
     @inline JulGame.as_entity(entity::JulGame.IEntity)::Entity = entity::Entity
 
+    # `isa` a concrete entity, then read the field. A typeassert on the abstract `IEntity` traps under wasm.
+    Base.@constprop :aggressive @inline function JulGame.read_entity_field(entity, property::Symbol)
+        if entity isa Entity
+            return getfield(entity, property)
+        end
+        error("not an entity")
+    end
+
+    # Desktop assigns through `setproperty!`. The web compile replaces this with a concrete `setfield!`
+    # so the parent slot is actually stored. An unset parent reads back as a wasm trap.
+    function JulGame.attach_script_parent!(script::JulGame.Script, entity::Entity)
+        script.parent = entity
+        return nothing
+    end
+
     function JulGame.add_script(this::Entity, script::JulGame.Script)
         @debug(string("Adding script of type: ", typeof(script), " to entity named " , this.name))
         push!(this.scripts, script)
-        script.parent = this
+        JulGame.attach_script_parent!(script, this)
         try
             JulGame.dispatch(JulGame.initialize, script)
         catch e
@@ -224,7 +242,13 @@ module EntityModule
         return newEntity
     end
 
+    const _WEB_IDS = Ref(0)
     function JulGame.generate_uuid()
-        return string(UUIDs.uuid4())
+        @static if JulGame.WASM_BUILD
+            _WEB_IDS[] += 1
+            return string(_WEB_IDS[])
+        else
+            return string(UUIDs.uuid4())
+        end
     end
 end

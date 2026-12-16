@@ -97,7 +97,11 @@ module SceneReaderModule
                 json = JulGame.SCENE_CACHE[sceneName]
                 @debug("using cached scene")
             else
-                json = parse_json(read(filePath, String))
+                @static if JulGame.WASM_BUILD
+                    json = parse_json(String(JulGame.PlatformModule.read_bytes(filePath)))
+                else
+                    json = parse_json(read(filePath, String))
+                end
                 @debug("using scene from scene file")
             end
 
@@ -126,6 +130,9 @@ module SceneReaderModule
 
                 for component in json_get(entityJson, "components")
                     add_component!(entity, component)
+                end
+                @static if JulGame.WASM_BUILD
+                    JulGame.PlatformModule.host_log("entity " * entity.name)
                 end
                 push!(entities, entity)
             end
@@ -322,6 +329,9 @@ module SceneReaderModule
     """
     function build_ui_element(json::JSONValue, parent::Union{JulGame.IUIElement, Nothing}, fallbackType::String)::JulGame.IUIElement
         type = json_string(json, "type", fallbackType)
+        @static if JulGame.WASM_BUILD
+            JulGame.PlatformModule.host_log("ui " * type * " " * json_string(json, "name", type))
+        end
         if type != "Canvas" && type != "TextBox" && type != "UIImage" && type != "Rectangle" && type != "ScreenButton"
             type = fallbackType
         end

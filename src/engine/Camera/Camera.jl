@@ -55,6 +55,11 @@ module CameraModule
     end
 
     function update(this::Camera)
+        @static if JulGame.WASM_BUILD
+            return nothing
+        else
+
+
         if !JulGame.IS_EDITOR && (JulGame.WindowManagerModule.get_logical_size().x != this.size.x || JulGame.WindowManagerModule.get_logical_size().y != this.size.y)
             JulGame.WindowManagerModule.set_logical_size(this.size.x, this.size.y)
             @debug "Logical size changed to $(this.size)"
@@ -89,7 +94,9 @@ module CameraModule
                 return
             end
         end
-    end
+    
+        end
+end
 
     # making set property observable
     function Base.setproperty!(this::Camera, s::Symbol, x)

@@ -344,6 +344,7 @@ module RectangleModule
     end
     
     function UI.render(this::Rectangle)
+        JulGame.is_wasm_target() && return JulGame.PlatformModule.draw_panel!(this.position, this.size, this.color)
         if !this.isActive
             return
         end

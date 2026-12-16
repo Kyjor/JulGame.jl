@@ -35,6 +35,11 @@ module EffectRendererModule
 
     # Heuristic: determine if a surface's non-transparent pixels are nearly white
     function is_surface_nearly_white(surface::Ptr{SDL2.SDL_Surface})::Bool
+        @static if JulGame.WASM_BUILD
+            return false
+        else
+
+
         if surface == C_NULL
             return false
         end
@@ -72,10 +77,17 @@ module EffectRendererModule
         end
         SDL2.SDL_UnlockSurface(surface)
         return is_white
-    end
+    
+        end
+end
 
     # If the base surface is nearly white, tint it to the target's original color
     function maybe_tint_to_original_color(surface::Ptr{SDL2.SDL_Surface}, target::EffectsModule.EffectTarget)::Ptr{SDL2.SDL_Surface}
+        @static if JulGame.WASM_BUILD
+            return nothing
+        else
+
+
         if surface == C_NULL || !(target isa EffectsModule.SurfaceTarget)
             return surface
         end
@@ -118,7 +130,9 @@ module EffectRendererModule
         end
         SDL2.SDL_UnlockSurface(tinted)
         return tinted
-    end
+    
+        end
+end
 
     # Convert any target to surface for effect processing
     function to_surface(target::EffectsModule.EffectTarget)::Ptr{SDL2.SDL_Surface}
@@ -634,6 +648,11 @@ module EffectRendererModule
 
     # Apply effects chain to surface
     function apply_effects_chain!(baseSurface::Ptr{SDL2.SDL_Surface}, effects::Vector{Any}, target::EffectsModule.EffectTarget)
+        @static if JulGame.WASM_BUILD
+            return nothing
+        else
+
+
         if baseSurface == C_NULL || isempty(effects)
             return baseSurface
         end
@@ -839,12 +858,19 @@ module EffectRendererModule
             end
         end
         return work
-    end
+    
+        end
+end
 
     # CPU-only effect processing (chain + drop shadows). Does not touch the
     # renderer, so it is safe to run off the main thread for surface-based
     # effects (e.g. for async effect-texture prewarming).
     function process_effects_to_surface(base_surface::Ptr{SDL2.SDL_Surface}, effects::Vector{Any}, target::EffectsModule.EffectTarget)::Ptr{SDL2.SDL_Surface}
+        @static if JulGame.WASM_BUILD
+            return nothing
+        else
+
+
         # Apply effects
         processed_surface = apply_effects_chain!(base_surface, effects, target)
         if processed_surface == C_NULL
@@ -879,7 +905,9 @@ module EffectRendererModule
         end
         
         return processed_surface
-    end
+    
+        end
+end
 
     # --- Disk cache for baked effect surfaces ---------------------------------
     # Baking glows/bevels is pure CPU work with deterministic output, so the result is stored on disk and
@@ -911,6 +939,11 @@ module EffectRendererModule
     end
 
     function _load_cached_surface(path::String)::Ptr{SDL2.SDL_Surface}
+        @static if JulGame.WASM_BUILD
+            return nothing
+        else
+
+
         isfile(path) || return Ptr{SDL2.SDL_Surface}(C_NULL)
         surface = Ptr{SDL2.SDL_Surface}(C_NULL)
         io = open(path; read = true)
@@ -932,7 +965,9 @@ module EffectRendererModule
         finally
             close(io)
         end
-    end
+    
+        end
+end
 
     function _save_cached_surface(path::String, surface::Ptr{SDL2.SDL_Surface})
         _is_rgba32(surface) || return
@@ -1017,6 +1052,11 @@ module EffectRendererModule
 
     # Create drop shadow surface
     function create_drop_shadow_surface(base::Ptr{SDL2.SDL_Surface}, effect::EffectsModule.DropShadowEffect)::Ptr{SDL2.SDL_Surface}
+        @static if JulGame.WASM_BUILD
+            return nothing
+        else
+
+
         if base == C_NULL
             return C_NULL
         end
@@ -1069,10 +1109,17 @@ module EffectRendererModule
         end
         
         return shadow_surface
-    end
+    
+        end
+end
 
     # Composite shadow and main surface
     function composite_shadow_surface(shadow::Ptr{SDL2.SDL_Surface}, main::Ptr{SDL2.SDL_Surface}, effect::EffectsModule.DropShadowEffect)::Ptr{SDL2.SDL_Surface}
+        @static if JulGame.WASM_BUILD
+            return nothing
+        else
+
+
         if shadow == C_NULL || main == C_NULL
             return main
         end
@@ -1107,5 +1154,7 @@ module EffectRendererModule
         offset_blit!(result, main, main_x, main_y)
         
         return result
-    end
+    
+        end
+end
 end

@@ -501,7 +501,7 @@ module EffectsModule
         isempty(effects) && return "[]"
         parts = String[]
         for effect in effects
-            push!(parts, JulGame.dispatch(effect_value_text, effect::Effect))
+            push!(parts, JulGame.dispatch_over_subtypes(effect_value_text, Val{Effect}(), JulGame.ErasedTarget(effect)))
         end
         return "[" * join(parts, ";") * "]"
     end

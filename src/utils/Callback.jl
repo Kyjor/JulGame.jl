@@ -32,6 +32,13 @@ function _run_callback(boxPtr::Ptr{CallbackBox{F, E}}, eventPtr::Ptr{Base.RefVal
 end
 
 @generated function Callback{E}(f::F) where {F, E}
+    # The cfunction calls `unsafe_pointer_to_objref`, which WasmTarget cannot lower.
+    # Web builds invoke callbacks by not running this thunk.
+    if WASM_BUILD
+        return quote
+            Callback{$E}(CallbackBox{$F, $E}(f), Ptr{Cvoid}(0))
+        end
+    end
     return quote
         Callback{$E}(
             CallbackBox{$F, $E}(f),
@@ -48,8 +55,10 @@ Callback(callback::Callback) = callback
 Base.convert(::Type{Callback{E}}, f::F) where {E, F <: Function} = Callback{E}(f)
 Base.convert(::Type{Callback{E}}, callback::Callback{E}) where {E} = callback
 
+function _invoke_callback end
+
 function (callback::Callback{Nothing})()
-    ccall(callback.thunk, Cvoid, (Ptr{Cvoid}, Ptr{Cvoid}), pointer_from_objref(callback.box), C_NULL)
+    _invoke_callback(callback)
     return nothing
 end
 
@@ -57,8 +66,7 @@ end
 @noinline _event_ref(::Type{E}, event) where {E} = Ref{E}(event)
 
 function (callback::Callback{E})(event::E) where {E}
-    ref = _event_ref(E, event)
-    GC.@preserve ref ccall(callback.thunk, Cvoid, (Ptr{Cvoid}, Ptr{Cvoid}), pointer_from_objref(callback.box), pointer_from_objref(ref))
+    _invoke_callback(callback, event)
     return nothing
 end
 

@@ -154,6 +154,11 @@ module ColliderModule
     end        
 
     function check_collision(colliderA::InternalCollider, colliderB::InternalCollider)
+        @static if JulGame.WASM_BUILD
+            return false
+        else
+
+
         posA = (colliderA.parent.transform.position + colliderA.offset) * JulGame.SCALE_UNITS
         posB = (colliderB.parent.transform.position + colliderB.offset) * JulGame.SCALE_UNITS
         colliderAXSize = colliderA.parent.transform.scale.x * colliderA.size.x * JulGame.SCALE_UNITS
@@ -245,7 +250,9 @@ module ColliderModule
         #SDL2.SDL_SetRenderDrawColor(JulGame.Renderer::Ptr{SDL2.SDL_Renderer}, rgba.r[], rgba.g[], rgba.b[], rgba.a[]);
 
         return (None::CollisionDirection, 0.0, isLineIntersectionL || isLineIntersectionR)
-    end
+    
+        end
+end
 
     function Component.duplicate(this::InternalCollider, parent::Any)
         newCollider = InternalCollider(parent, this.size, this.offset, this.tag, this.isTrigger, this.isPlatformerCollider, this.enabled)

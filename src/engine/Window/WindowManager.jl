@@ -40,10 +40,15 @@ module WindowManagerModule
             this.renderScale = Math.Vector2f(1.0, 1.0)
             this.targetFrameRate = 60
             this.allowHighDPI = false
-            this.position = Math.Vector2(SDL2.SDL_WINDOWPOS_CENTERED, SDL2.SDL_WINDOWPOS_CENTERED)
-            this.fpsManager = Ref(SDL2.LibSDL2.FPSmanager(UInt32(0), Cfloat(0.0), UInt32(0), UInt32(0), UInt32(0)))
-            SDL2.SDL_initFramerate(this.fpsManager)
-			SDL2.SDL_setFramerate(this.fpsManager, UInt32(this.targetFrameRate))
+            @static if JulGame.WASM_BUILD
+                this.position = Math.Vector2(0, 0)
+                this.fpsManager = Ref(SDL2.LibSDL2.FPSmanager(UInt32(0), Cfloat(0.0), UInt32(0), UInt32(0), UInt32(0)))
+            else
+                this.position = Math.Vector2(SDL2.SDL_WINDOWPOS_CENTERED, SDL2.SDL_WINDOWPOS_CENTERED)
+                this.fpsManager = Ref(SDL2.LibSDL2.FPSmanager(UInt32(0), Cfloat(0.0), UInt32(0), UInt32(0), UInt32(0)))
+                SDL2.SDL_initFramerate(this.fpsManager)
+                SDL2.SDL_setFramerate(this.fpsManager, UInt32(this.targetFrameRate))
+            end
             this.baseResolution = Math.Vector2(1280, 720)
             
             return this
@@ -310,6 +315,9 @@ module WindowManagerModule
     end
 
     function get_logical_size(this::WindowManager)::Math.Vector2
+        @static if JulGame.WASM_BUILD
+            return Math.Vector2(0, 0)
+        else
         if this.window == C_NULL
             @error "Cannot get logical size: Window has not been created"
             return Math.Vector2(0, 0)
@@ -320,6 +328,7 @@ module WindowManagerModule
         SDL2.SDL_RenderGetLogicalSize(JulGame.Renderer, width, height)
 
         return Math.Vector2(width[], height[])
+        end
     end
 
 
