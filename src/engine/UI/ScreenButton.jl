@@ -17,6 +17,7 @@ module ScreenButtonModule
         buttonUpTexture::Ptr{SDL2.SDL_Texture}
         fontPath::Union{String, Ptr{Nothing}}
         fontSize::Int
+        fitFontSize::Int
         isInitialized::Bool
         text::String
         textOffset::Math.Vector2
@@ -51,6 +52,7 @@ module ScreenButtonModule
             this.hoverExitEvents = HoverCallback[]
             this.currentTexture = _null_tex()
             this.fontSize = fontSize
+            this.fitFontSize = 0
             this.id = id
             this.size = size
             this.fontPath = fontPath
@@ -240,7 +242,7 @@ module ScreenButtonModule
         # Initialize text if a font path is provided and text is not empty
         if this.fontPath != C_NULL && this.text != ""
             # Load the font using the cache
-            font = load_font_sdl(joinpath(JulGame.BasePath, "assets", "fonts"), this.fontPath, this.fontSize)
+            font = load_font_sdl(joinpath(JulGame.BasePath, "assets", "fonts"), this.fontPath, this.fitFontSize > 0 ? this.fitFontSize : this.fontSize, this.text)
             
             if font != C_NULL
                 # Render the text
@@ -269,6 +271,7 @@ module ScreenButtonModule
                 # Close the font
                 SDL2.TTF_CloseFont(font)
             end
+            JulGame.fit_button_font!(this)
         end
 
         this.isInitialized = true
@@ -418,6 +421,30 @@ module ScreenButtonModule
         JulGame.main_loop().scene.uiElements = filter(x -> x !== this, JulGame.main_loop().scene.uiElements)
     end
 
+    """Reload the button label with the font for the current language."""
+    function UI.reload_button_font(this::ScreenButton)
+        fontPath = this.fontPath
+        fontPath isa String || return
+        if this.textTexture !== _null_tex()
+            SDL2.SDL_DestroyTexture(this.textTexture)
+            this.textTexture = _null_tex()
+        end
+        (this.text == "" || this.text == " ") && return
+
+        font = load_font_sdl(joinpath(JulGame.BasePath, "assets", "fonts"), fontPath, this.fitFontSize > 0 ? this.fitFontSize : this.fontSize, this.text)
+        font == C_NULL && return
+        textSurface = CallSDLFunction(SDL2.TTF_RenderUTF8_Blended, font, this.text, SDL2.SDL_Color(this.textColor[1], this.textColor[2], this.textColor[3], this.textColor[4]))
+        if textSurface != C_NULL
+            surface = unsafe_wrap(Array, textSurface, 10; own = false)
+            this.textSize = Math.Vector2(Float32(surface[1].w), Float32(surface[1].h))
+            this.textTexture = CallSDLFunction(SDL2.SDL_CreateTextureFromSurface, JulGame.Renderer::Ptr{SDL2.SDL_Renderer}, textSurface)
+            center_text_on_button(this)
+            SDL2.SDL_FreeSurface(textSurface)
+        end
+        SDL2.TTF_CloseFont(font)
+        JulGame.fit_button_font!(this)
+    end
+
     """
     UI.update_button_text(button::ScreenButton, new_text::String)
     
@@ -432,6 +459,7 @@ module ScreenButtonModule
     UI.update_button_text(my_button, "New Text")
     ```
     """
+
     function UI.update_button_text(this::ScreenButton, new_text::String)
         if this.text == new_text
             return # No change needed
@@ -451,7 +479,7 @@ module ScreenButtonModule
         end
         
         # Load the font using the cache
-        font = load_font_sdl(joinpath(JulGame.BasePath, "assets", "fonts"), this.fontPath, this.fontSize)
+        font = load_font_sdl(joinpath(JulGame.BasePath, "assets", "fonts"), this.fontPath, this.fitFontSize > 0 ? this.fitFontSize : this.fontSize, this.text)
         
         if font != C_NULL
             # Render the text
@@ -480,6 +508,7 @@ module ScreenButtonModule
             # Close the font
             SDL2.TTF_CloseFont(font)
         end
+        JulGame.fit_button_font!(this)
     end
 
     """
@@ -495,7 +524,8 @@ module ScreenButtonModule
     # Returns
     A pointer to the loaded font
     """
-    function load_font_sdl(basePath::String, fontPath::String, fontSize::Int)
+    function load_font_sdl(basePath::String, fontPath::String, fontSize::Int, text::AbstractString = "")
+        fontPath = JulGame.resolve_font_path(fontPath, text)
         if haskey(JulGame.FONT_CACHE, get_comma_separated_path(fontPath)) || fontPath == "Default" || fontPath == ""
             if fontPath == "Default" || fontPath == ""
                 raw_data = JulGame.BUILT_IN_ASSETS["Font"]

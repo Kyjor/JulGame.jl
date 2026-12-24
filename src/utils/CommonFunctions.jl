@@ -55,5 +55,6 @@ function stop_music end
 function toggle_sound end
 function unload_sound end
 function update end
+function reload_button_font end
 function update_button_text end
 function update_font_size end

@@ -22,6 +22,7 @@ module UI
         rerender_text,
         set_color,
         set_position,
+        reload_button_font,
         update_button_text,
         update_font_size
 

@@ -144,10 +144,15 @@ module ImmediateUIModule
             
             # Only update if something has changed
             needsUpdate = false
+            contentChanged = false
+            fontChanged = textBox.fontPath != fontPath || textBox.fontSize != fontSize
             
             if textBox.text != text
-                textBox.text = text
-                needsUpdate = true
+                # Set the string without the property hook. The update below rerenders once.
+                setfield!(textBox, :text, text)
+                contentChanged = true
+                path = textBox.fontPath == "" ? "Default" : textBox.fontPath
+                JulGame.resolve_font_path(path, text) != textBox.openedFontPath && (fontChanged = true)
             end
             
             if textBox.position != position
@@ -157,12 +162,12 @@ module ImmediateUIModule
             
             if textBox.fontSize != fontSize
                 textBox.fontSize = fontSize
-                needsUpdate = true
+                contentChanged = true
             end
             
             if textBox.fontPath != fontPath
                 textBox.fontPath = fontPath
-                needsUpdate = true
+                contentChanged = true
             end
             
             if textBox.anchor.current_state != anchor
@@ -181,8 +186,8 @@ module ImmediateUIModule
             end
             
             if textBox.color != color
-                textBox.color = color
-                needsUpdate = true
+                setfield!(getfield(textBox, :base), :color, color)
+                contentChanged = true
             end
 
             if textBox.isActive != isActive
@@ -197,12 +202,12 @@ module ImmediateUIModule
             
             if textBox.maxLineWidth != maxLineWidth
                 textBox.maxLineWidth = maxLineWidth
-                needsUpdate = true
+                contentChanged = true
             end
             
             if textBox.wrapWords != wrapWords
                 textBox.wrapWords = wrapWords
-                needsUpdate = true
+                contentChanged = true
             end
 
             if _parent_changed(textBox.parent, parent)
@@ -210,12 +215,16 @@ module ImmediateUIModule
                 needsUpdate = true
             end 
             
-            if needsUpdate
-                # Reload font and regenerate texture
-                if textBox.fontSize != fontSize
-                    UI.load_font(textBox, joinpath(BasePath, "assets", "fonts"), fontPath)
+            if contentChanged || fontChanged
+                # Reload the font when the face or size changes. Updating fontPath alone
+                # leaves the previous TTF handle in place, so Japanese rows keep the Latin font.
+                if fontChanged
+                    UI.load_font(textBox, fontPath)
+                else
+                    UI.rerender_text(textBox)
                 end
-                UI.rerender_text(textBox)
+            elseif needsUpdate && !textBox.isWorldEntity
+                UI.align_to_anchor(textBox)
             end
             
             # Ensure the component is in the scene's uiElements

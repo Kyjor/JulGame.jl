@@ -130,13 +130,17 @@ function set_ui_property!(element::JulGame.IUIElement, property::Symbol, value)
     if hasfield(UIElementInstance, property)
         inst = ui_instance(element)
         if property === :isHovered
-            prev = getfield(inst, :isHovered)
+            prev = isdefined(inst, :isHovered) ? getfield(inst, :isHovered) : false
             setfield!(inst, property, convert(Bool, value))
             if prev != value
                 UI.handle_hover_event(element, value)
             end
         else
+            # UIElementInstance leaves most fields undefined until the element constructor sets them.
+            defined = isdefined(inst, property)
+            prev = defined ? getfield(inst, property) : nothing
             JulGame.set_field_converted!(inst, property, value)
+            defined && getfield(inst, property) == prev && return value
         end
     else
         assign_element_field!(element, property, value)
@@ -145,8 +149,18 @@ function set_ui_property!(element::JulGame.IUIElement, property::Symbol, value)
     return value
 end
 
-function UI.set_color(this::JulGame.IUIElement; r::Int=255, g::Int=255, b::Int=255, a::Int=255)
-    this.color = (r%256, g%256, b%256, a%256)
+function UI.set_color(this::JulGame.IUIElement; r=nothing, g=nothing, b=nothing, a=nothing)
+    # Title menu items are stored as abstract UI elements, so the fade has to reach the TextBox method.
+    if isdefined(UI, :TextBoxModule) && this isa UI.TextBoxModule.TextBox
+        return UI.set_color(this::UI.TextBoxModule.TextBox; r=r, g=g, b=b, a=a)
+    end
+    old = this.color
+    this.color = (
+        r === nothing ? old[1] : Int(r) % 256,
+        g === nothing ? old[2] : Int(g) % 256,
+        b === nothing ? old[3] : Int(b) % 256,
+        a === nothing ? old[4] : Int(a) % 256,
+    )
 end
 
 function UI.align_to_anchor(this::JulGame.IUIElement)

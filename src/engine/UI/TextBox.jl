@@ -47,6 +47,9 @@ module TextBoxModule
         textTexture::Union{Ptr{SDL2.SDL_Texture}, Ptr{Nothing}}
         wrapWords::Bool
         isDynamic::Bool
+        openedFontPath::String
+        fitFontSize::Int
+        fitOffsetY::Float64
         #  effects support
         effects::Vector{Any}  # Will hold Effect objects
         effectTexture::Union{Ptr{SDL2.SDL_Texture}, Ptr{Nothing}}
@@ -88,6 +91,9 @@ module TextBoxModule
             this.wrapWords = wrapWords
             this.isHovered = false
             this.isDynamic = isDynamic
+            this.openedFontPath = ""
+            this.fitFontSize = 0
+            this.fitOffsetY = 0.0
             
             this.textTexture = C_NULL
             this.renderText = C_NULL
@@ -194,6 +200,7 @@ module TextBoxModule
             return  # No texture to render
         end
         @debug "Rendering texture" name=this.name ptr=texture_to_render size=(this.size.x,this.size.y) position=(this.position.x,this.position.y)
+        SDL2.SDL_SetTextureAlphaMod(texture_to_render, UInt8(clamp(this.color[4], 0, 255)))
         if !this.isWorldEntity
             UI.align_to_anchor(this)
         end
@@ -218,7 +225,7 @@ module TextBoxModule
         if this.isWorldEntity && camera !== nothing
             S = JulGame.pixels_per_world_unit(camera)
             posX = (this.position.x - (camera.position.x + camera.offset.x)) * S
-            posY = (this.position.y - (camera.position.y + camera.offset.y)) * S
+            posY = (this.position.y + this.fitOffsetY - (camera.position.y + camera.offset.y)) * S
             @assert SDL2.SDL_RenderCopyF(
                 JulGame.Renderer::Ptr{SDL2.SDL_Renderer}, 
                 texture_to_render, 
@@ -240,6 +247,7 @@ module TextBoxModule
             else
                 adjusted_position = this.position
             end
+            adjusted_position = Math.Vector2(adjusted_position.x, adjusted_position.y + this.fitOffsetY)
             @assert SDL2.SDL_RenderCopyF(
                 JulGame.Renderer::Ptr{SDL2.SDL_Renderer}, 
                 texture_to_render, 
@@ -257,7 +265,7 @@ module TextBoxModule
     function UI.load_font(this::TextBox, fontPath::String)
         # Calculate the true font size based on window resolution
         #trueFontSize = get_true_font_size(this.fontSize)
-        trueFontSize = this.fontSize
+        trueFontSize = this.fitFontSize > 0 ? this.fitFontSize : this.fontSize
 
         # If the font is already loaded, clean it up
         if this.font != C_NULL
@@ -269,7 +277,8 @@ module TextBoxModule
         free_text_resources(this)
 
         
-        this.font = load_font_sdl(fontPath, trueFontSize)
+        this.openedFontPath = JulGame.resolve_font_path(fontPath, this.text)
+        this.font = load_font_sdl(fontPath, trueFontSize, this.text)
         if this.font == C_NULL
             error("Failed to load font, $(unsafe_string(SDL2.SDL_GetError())), loading default font")
             this.fontPath = DEFAULT_FONT
@@ -281,14 +290,14 @@ module TextBoxModule
 
         # prevents segfault when text is empty
         if this.text == ""
-            this.text = " "
+            setfield!(this, :text, " ")
         end
 
         # Use high-quality font rendering with or without effects
         this.renderText = render_blended_text(
             this.font,
             this.text,
-            SDL2.SDL_Color(Math.TypeConversions.safe_int32_convert(this.color[1]), Math.TypeConversions.safe_int32_convert(this.color[2]), Math.TypeConversions.safe_int32_convert(this.color[3]), Math.TypeConversions.safe_int32_convert(this.color[4])),
+            _opaque_text_color(this),
             this.maxLineWidth,
             this.wrapWords,
         )
@@ -304,6 +313,9 @@ module TextBoxModule
         if !this.isWorldEntity
             UI.align_to_anchor(this)
         end
+
+        JulGame.fit_textbox_font!(this)
+        _invalidate_text_effects!(this)
     end
 
     function UI.initialize(this::TextBox)
@@ -316,7 +328,8 @@ module TextBoxModule
     end
 
 
-    function load_font_sdl(fontPath::String, fontSize::Int)
+    function load_font_sdl(fontPath::String, fontSize::Int, text::AbstractString = "")
+        fontPath = JulGame.resolve_font_path(fontPath, text)
         if haskey(JulGame.FONT_CACHE, get_comma_separated_path(fontPath)) || fontPath == "Default" || fontPath == ""
             if fontPath == "Default" || fontPath == ""
                 raw_data = JulGame.BUILT_IN_ASSETS["Font"]
@@ -367,10 +380,10 @@ module TextBoxModule
         free_text_resources(this)
 
         if this.text == ""
-            this.text = " "
+            setfield!(this, :text, " ")
         end
 
-        color = SDL2.SDL_Color(Math.TypeConversions.safe_int32_convert(this.color[1]), Math.TypeConversions.safe_int32_convert(this.color[2]), Math.TypeConversions.safe_int32_convert(this.color[3]), Math.TypeConversions.safe_int32_convert(this.color[4]))
+        color = _opaque_text_color(this)
         this.renderText = render_blended_text(this.font, this.text, color, this.maxLineWidth, this.wrapWords)
         if this.renderText == C_NULL
             @debug("Failed to render text for textbox $(this.name)")
@@ -384,11 +397,18 @@ module TextBoxModule
         if !this.isWorldEntity
             UI.align_to_anchor(this)
         end
-        
-        # Update effects if needed
-        if !isempty(this.effects)
-            update_effects(this)
-        end
+
+        JulGame.fit_textbox_font!(this)
+        _invalidate_text_effects!(this)
+    end
+
+    function _invalidate_text_effects!(this::TextBox)
+        isempty(this.effects) && return
+        new_key = generate_effect_cache_key(this)
+        new_key == this.effectCacheKey && this.effectTexture != C_NULL && return
+        this.effectCacheKey = new_key
+        this.needsEffectUpdate = true
+        update_effects(this)
     end
 
     function free_text_resources(this::TextBox)
@@ -420,8 +440,8 @@ module TextBoxModule
         current_line = ""
         current_width = 0
         
-        # If wrapping at word boundaries
-        if wrapWords
+        # Word wrapping needs spaces. A Japanese phrase is one token, so wrap it by character.
+        if wrapWords && occursin(' ', text)
             words = split(text)
             for word in words
                 w, h = Ref{Cint}(0), Ref{Cint}(0)
@@ -475,19 +495,39 @@ module TextBoxModule
             text = replace(replace(text, "\r\n" => "\n"), '\r' => '\n')
         end
         if maxLineWidth > 0 || occursin('\n', text)
-            body = maxLineWidth > 0 && !wrapWords ? wrap_text(text, font, maxLineWidth, wrapWords) : text
+            wrap_by_char = maxLineWidth > 0 && (!wrapWords || !occursin(' ', text))
+            body = wrap_by_char ? wrap_text(text, font, maxLineWidth, false) : text
             return SDL2.TTF_RenderUTF8_Blended_Wrapped(font, body, color, Math.TypeConversions.safe_int32_convert(max(maxLineWidth, 0)))
         end
         return SDL2.TTF_RenderUTF8_Blended(font, text, color)
     end
 
-    function UI.set_color(this::TextBox; r::Int=255, g::Int=255, b::Int=255, a::Int=255)
-        this.color = (r%256, g%256, b%256, a%256)
-        # Invalidate effects cache when color changes
-        if !isempty(this.effects)
-            this.needsEffectUpdate = true
+    function _opaque_text_color(this::TextBox)
+        return SDL2.SDL_Color(
+            Math.TypeConversions.safe_int32_convert(this.color[1]),
+            Math.TypeConversions.safe_int32_convert(this.color[2]),
+            Math.TypeConversions.safe_int32_convert(this.color[3]),
+            Math.TypeConversions.safe_int32_convert(255),
+        )
+    end
+
+    function UI.set_color(this::TextBox; r=nothing, g=nothing, b=nothing, a=nothing)
+        old = this.color
+        new_color = (
+            r === nothing ? old[1] : Int(r) % 256,
+            g === nothing ? old[2] : Int(g) % 256,
+            b === nothing ? old[3] : Int(b) % 256,
+            a === nothing ? old[4] : Int(a) % 256,
+        )
+        rgb_changed = new_color[1] != old[1] || new_color[2] != old[2] || new_color[3] != old[3]
+        # `color` lives on `base`. Write it there so an alpha-only fade does not rerender.
+        setfield!(getfield(this, :base), :color, new_color)
+        if rgb_changed
+            if !isempty(this.effects)
+                this.needsEffectUpdate = true
+            end
+            this.isConstructed && UI.rerender_text(this)
         end
-        UI.rerender_text(this)
     end
     
     function UI.update_font_size(this::TextBox, newSize::Int; basePath::String = "")
@@ -558,17 +598,24 @@ module TextBoxModule
         size,
     )::String
         # `string` with more than 10 arguments is not inferable, so it is built in two parts.
+        size_x = size isa Tuple ? size[1] : size.x
+        size_y = size isa Tuple ? size[2] : size.y
         content = string(
             string(text, "|", color, "|", fontPath, "|", fontSize, "|"),
-            string(serialize_effects(effects), "|", size.x, "x", size.y),
+            string(serialize_effects(effects), "|", size_x, "x", size_y),
         )
         return string(hash(content))
     end
 
     # Generate cache key for effects based on content
     function generate_effect_cache_key(this::TextBox)::String
+        draw_size = this.fitFontSize > 0 ? this.fitFontSize : this.fontSize
+        # Use the raw text size. Effect baking replaces `size` with the padded texture size,
+        # and putting that back into the key makes every later apply_effects! miss the cache.
+        # Size is derived from the text, font, and draw size. Including the live texture
+        # size makes a fade or hover rebuild miss the cache and rebake the outline.
         return generate_effect_cache_key_from_parts(
-            this.text, this.color, this.fontPath, this.fontSize, this.effects, this.size
+            this.text, (this.color[1], this.color[2], this.color[3], 255), JulGame.resolve_font_path(this.fontPath, this.text), draw_size, this.effects, this.originalSize
         )
     end
     
@@ -716,7 +763,7 @@ module TextBoxModule
         baseSurface = render_blended_text(
             this.font,
             this.text,
-            SDL2.SDL_Color(Math.TypeConversions.safe_int32_convert(this.color[1]), Math.TypeConversions.safe_int32_convert(this.color[2]), Math.TypeConversions.safe_int32_convert(this.color[3]), Math.TypeConversions.safe_int32_convert(this.color[4])),
+            _opaque_text_color(this),
             this.maxLineWidth,
             this.wrapWords,
         )
@@ -732,7 +779,7 @@ module TextBoxModule
         end
         
         # Create target for effects with original color
-        target = EffectsModule.SurfaceTarget(baseSurface, this.color)
+        target = EffectsModule.SurfaceTarget(baseSurface, (this.color[1], this.color[2], this.color[3], 255))
         
         # Apply effects
         try
@@ -808,7 +855,17 @@ module TextBoxModule
     end =#
 
     function UI.on_property_set(this::TextBox, property::Symbol)
-        if property === :text || property === :isActive || property === :textColor || property === :maxLineWidth || property === :wrapWords || property === :fontSize || property === :color
+        if property === :text && this.isConstructed
+            path = this.fontPath == "" ? DEFAULT_FONT : this.fontPath
+            needed = JulGame.resolve_font_path(path, this.text)
+            if needed != this.openedFontPath
+                UI.load_font(this, path)
+            else
+                UI.rerender_text(this)
+            end
+            return
+        end
+        if property === :textColor || property === :maxLineWidth || property === :wrapWords || property === :fontSize || property === :color
             if this.isConstructed
                 @debug("rerendering text for $(this.name) because of $(property)")
                 UI.rerender_text(this) # this line MUST stay inside the if for specific fields as we can't call this on fields that are used in this function
@@ -906,7 +963,8 @@ module TextBoxModule
         )
     end
 
-    function _open_font_for_prewarm(fontPath::String, fontSize::Int)
+    function _open_font_for_prewarm(fontPath::String, fontSize::Int, text::AbstractString = "")
+        fontPath = JulGame.resolve_font_path(fontPath, text)
         size32 = Math.TypeConversions.safe_int32_convert(fontSize)
         if fontPath == "Default" || fontPath == ""
             raw_data = JulGame.BUILT_IN_ASSETS["Font"]
@@ -919,7 +977,7 @@ module TextBoxModule
     end
 
     function compute_text_effect_prewarm_surface(job::TextEffectPrewarmJob)::Union{Nothing, Tuple{String, Ptr{SDL2.SDL_Surface}}}
-        font = _open_font_for_prewarm(job.fontPath, job.fontSize)
+        font = _open_font_for_prewarm(job.fontPath, job.fontSize, job.text)
         if font == C_NULL
             @warn "Text effect prewarm: failed to open font $(job.fontPath)"
             return nothing
@@ -942,7 +1000,7 @@ module TextBoxModule
         end
         arr = unsafe_wrap(Array, base, 10; own = false)
         size = Math.Vector2(arr[1].w, arr[1].h)
-        key = generate_effect_cache_key_from_parts(text, job.color, job.fontPath, job.fontSize, job.effects, size)
+        key = generate_effect_cache_key_from_parts(text, job.color, JulGame.resolve_font_path(job.fontPath, text), job.fontSize, job.effects, size)
         target = EffectsModule.SurfaceTarget(base, job.color)
         processed = EffectRendererModule.process_effects_to_surface(base, job.effects, target)
         if processed == C_NULL
