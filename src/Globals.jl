@@ -48,6 +48,70 @@ Optional game hook after a text box rebuilds its font surface. The default does 
 Optional game hook after a screen button rebuilds its label. The default does nothing.
 """
 @noinline fit_button_font!(button) = nothing
+
+"""
+    text_output_scale() -> Float64
+
+Renderer pixels per logical pixel. UI text rasterizes at this scale so glyphs stay
+sharp when the window is not the authored resolution.
+"""
+function text_output_scale()::Float64
+    logical_w = 0
+    logical_h = 0
+    try
+        logical = WindowManagerModule.get_logical_size()
+        logical_w = Int(logical.x)
+        logical_h = Int(logical.y)
+    catch
+        return 1.0
+    end
+    (logical_w <= 0 || logical_h <= 0) && return 1.0
+
+    out_w = 0
+    out_h = 0
+    if Renderer != C_NULL
+        w = Ref{Cint}(0)
+        h = Ref{Cint}(0)
+        if SDL2.SDL_GetRendererOutputSize(Renderer, w, h) == 0
+            out_w = Int(w[])
+            out_h = Int(h[])
+        end
+    end
+    if out_w <= 0 || out_h <= 0
+        try
+            window = get_window_size()
+            out_w = Int(window.x)
+            out_h = Int(window.y)
+        catch
+            return 1.0
+        end
+    end
+    (out_w <= 0 || out_h <= 0) && return 1.0
+    return min(Float64(out_w) / Float64(logical_w), Float64(out_h) / Float64(logical_h))
+end
+
+"""Point size used to rasterize a logical UI font size at the current output scale."""
+function raster_font_size(logicalSize::Int)::Int
+    logicalSize <= 0 && return 1
+    return max(1, round(Int, Float64(logicalSize) * text_output_scale()))
+end
+
+"""Wrap width in raster pixels for a logical wrap width."""
+function raster_wrap_width(logicalWidth::Int, logicalFontSize::Int)::Int
+    logicalWidth <= 0 && return logicalWidth
+    logicalFontSize <= 0 && return logicalWidth
+    raster = raster_font_size(logicalFontSize)
+    return max(1, round(Int, Float64(logicalWidth) * Float64(raster) / Float64(logicalFontSize)))
+end
+
+"""Convert a raster pixel extent back to logical UI pixels."""
+function logical_from_raster(rasterPx::Integer, logicalFontSize::Int)::Float64
+    logicalFontSize <= 0 && return Float64(rasterPx)
+    raster = raster_font_size(logicalFontSize)
+    raster <= 0 && return Float64(rasterPx)
+    return Float64(rasterPx) * Float64(logicalFontSize) / Float64(raster)
+end
+
 AUDIO_CACHE::Dict{String, Vector{UInt8}} = Dict{String, Vector{UInt8}}()
     
 BUILT_IN_ASSETS::Dict{String, Vector{UInt8}} = Dict{String, Vector{UInt8}}()

@@ -262,10 +262,21 @@ module TextBoxModule
         end
     end
 
+    function _textbox_draw_size(this::TextBox)::Int
+        return this.fitFontSize > 0 ? this.fitFontSize : this.fontSize
+    end
+
+    function _logical_surface_size(surface, logicalFontSize::Int)
+        arr = unsafe_wrap(Array, surface, 10; own = false)
+        return Math.Vector2(
+            JulGame.logical_from_raster(arr[1].w, logicalFontSize),
+            JulGame.logical_from_raster(arr[1].h, logicalFontSize),
+        )
+    end
+
     function UI.load_font(this::TextBox, fontPath::String)
-        # Calculate the true font size based on window resolution
-        #trueFontSize = get_true_font_size(this.fontSize)
-        trueFontSize = this.fitFontSize > 0 ? this.fitFontSize : this.fontSize
+        drawSize = _textbox_draw_size(this)
+        trueFontSize = JulGame.raster_font_size(drawSize)
 
         # If the font is already loaded, clean it up
         if this.font != C_NULL
@@ -282,7 +293,7 @@ module TextBoxModule
         if this.font == C_NULL
             error("Failed to load font, $(unsafe_string(SDL2.SDL_GetError())), loading default font")
             this.fontPath = DEFAULT_FONT
-            this.font = CallSDLFunction(SDL2.TTF_OpenFontRW, SDL2.SDL_RWFromConstMem(pointer(JulGame.BUILT_IN_ASSETS["Font"]), length(JulGame.BUILT_IN_ASSETS["Font"])), 1, Math.TypeConversions.safe_int32_convert(fontSize))
+            this.font = CallSDLFunction(SDL2.TTF_OpenFontRW, SDL2.SDL_RWFromConstMem(pointer(JulGame.BUILT_IN_ASSETS["Font"]), length(JulGame.BUILT_IN_ASSETS["Font"])), 1, Math.TypeConversions.safe_int32_convert(trueFontSize))
         end
         if fontPath != "Default"
             this.fontPath = fontPath
@@ -298,15 +309,14 @@ module TextBoxModule
             this.font,
             this.text,
             _opaque_text_color(this),
-            this.maxLineWidth,
+            JulGame.raster_wrap_width(this.maxLineWidth, drawSize),
             this.wrapWords,
         )
         if this.renderText == C_NULL
             error("Failed to render text for textbox $(this.name)")
             return
         end
-        surface = unsafe_wrap(Array, this.renderText, 10; own = false)
-        this.size = Math.Vector2(surface[1].w, surface[1].h)
+        this.size = _logical_surface_size(this.renderText, drawSize)
         this.originalSize = this.size
         this.textTexture = CallSDLFunction(SDL2.SDL_CreateTextureFromSurface, JulGame.Renderer::Ptr{SDL2.SDL_Renderer}, this.renderText)
 
@@ -384,13 +394,19 @@ module TextBoxModule
         end
 
         color = _opaque_text_color(this)
-        this.renderText = render_blended_text(this.font, this.text, color, this.maxLineWidth, this.wrapWords)
+        drawSize = _textbox_draw_size(this)
+        this.renderText = render_blended_text(
+            this.font,
+            this.text,
+            color,
+            JulGame.raster_wrap_width(this.maxLineWidth, drawSize),
+            this.wrapWords,
+        )
         if this.renderText == C_NULL
             @debug("Failed to render text for textbox $(this.name)")
             return
         end
-        surface = unsafe_wrap(Array, this.renderText, 10; own = false)
-        this.size = Math.Vector2(surface[1].w, surface[1].h)
+        this.size = _logical_surface_size(this.renderText, drawSize)
         this.originalSize = Math.Vector2(this.size.x, this.size.y)
         this.textTexture = SDL2.SDL_CreateTextureFromSurface(JulGame.Renderer::Ptr{SDL2.SDL_Renderer}, this.renderText)
 
@@ -610,12 +626,14 @@ module TextBoxModule
     # Generate cache key for effects based on content
     function generate_effect_cache_key(this::TextBox)::String
         draw_size = this.fitFontSize > 0 ? this.fitFontSize : this.fontSize
+        raster_size = JulGame.raster_font_size(draw_size)
         # Use the raw text size. Effect baking replaces `size` with the padded texture size,
         # and putting that back into the key makes every later apply_effects! miss the cache.
         # Size is derived from the text, font, and draw size. Including the live texture
         # size makes a fade or hover rebuild miss the cache and rebake the outline.
+        # Raster size is part of the key so a 720p bake is not reused at 1080p.
         return generate_effect_cache_key_from_parts(
-            this.text, (this.color[1], this.color[2], this.color[3], 255), JulGame.resolve_font_path(this.fontPath, this.text), draw_size, this.effects, this.originalSize
+            this.text, (this.color[1], this.color[2], this.color[3], 255), JulGame.resolve_font_path(this.fontPath, this.text), raster_size, this.effects, this.originalSize
         )
     end
     
@@ -737,7 +755,11 @@ module TextBoxModule
                 w = Ref{Cint}(0); h = Ref{Cint}(0)
                 fmt = Ref{UInt32}(0); access = Ref{Cint}(0)
                 SDL2.SDL_QueryTexture(this.effectTexture, fmt, access, w, h)
-                this.size = Math.Vector2(w[], h[])
+                drawSize = _textbox_draw_size(this)
+                this.size = Math.Vector2(
+                    JulGame.logical_from_raster(w[], drawSize),
+                    JulGame.logical_from_raster(h[], drawSize),
+                )
                 @debug "Cached effect texture size updated" name=this.name w=w[] h=h[]
             end
             
@@ -760,11 +782,12 @@ module TextBoxModule
         end
         
         # Create a fresh base surface for effects processing (like the old system does)
+        drawSize = _textbox_draw_size(this)
         baseSurface = render_blended_text(
             this.font,
             this.text,
             _opaque_text_color(this),
-            this.maxLineWidth,
+            JulGame.raster_wrap_width(this.maxLineWidth, drawSize),
             this.wrapWords,
         )
         if baseSurface == C_NULL
@@ -803,7 +826,10 @@ module TextBoxModule
                     w = Ref{Cint}(0); h = Ref{Cint}(0)
                     fmt = Ref{UInt32}(0); access = Ref{Cint}(0)
                     SDL2.SDL_QueryTexture(this.effectTexture, fmt, access, w, h)
-                    this.size = Math.Vector2(w[], h[])
+                    this.size = Math.Vector2(
+                        JulGame.logical_from_raster(w[], drawSize),
+                        JulGame.logical_from_raster(h[], drawSize),
+                    )
                     @debug "Effect texture created" name=this.name tex_ptr=this.effectTexture w=w[] h=h[]
                     # Set scaling mode according to JulGame.SCALE_QUALITY
                     SDL2.SDL_SetTextureScaleMode(this.effectTexture, get_scale_mode_from_quality())
@@ -977,7 +1003,8 @@ module TextBoxModule
     end
 
     function compute_text_effect_prewarm_surface(job::TextEffectPrewarmJob)::Union{Nothing, Tuple{String, Ptr{SDL2.SDL_Surface}}}
-        font = _open_font_for_prewarm(job.fontPath, job.fontSize, job.text)
+        rasterSize = JulGame.raster_font_size(job.fontSize)
+        font = _open_font_for_prewarm(job.fontPath, rasterSize, job.text)
         if font == C_NULL
             @warn "Text effect prewarm: failed to open font $(job.fontPath)"
             return nothing
@@ -990,7 +1017,7 @@ module TextBoxModule
         )
         text = job.text == "" ? " " : job.text
         base = try
-            render_blended_text(font, text, color, job.maxLineWidth, job.wrapWords)
+            render_blended_text(font, text, color, JulGame.raster_wrap_width(job.maxLineWidth, job.fontSize), job.wrapWords)
         finally
             SDL2.TTF_CloseFont(font)
         end
@@ -999,8 +1026,11 @@ module TextBoxModule
             return nothing
         end
         arr = unsafe_wrap(Array, base, 10; own = false)
-        size = Math.Vector2(arr[1].w, arr[1].h)
-        key = generate_effect_cache_key_from_parts(text, job.color, JulGame.resolve_font_path(job.fontPath, text), job.fontSize, job.effects, size)
+        size = Math.Vector2(
+            JulGame.logical_from_raster(arr[1].w, job.fontSize),
+            JulGame.logical_from_raster(arr[1].h, job.fontSize),
+        )
+        key = generate_effect_cache_key_from_parts(text, job.color, JulGame.resolve_font_path(job.fontPath, text), rasterSize, job.effects, size)
         target = EffectsModule.SurfaceTarget(base, job.color)
         processed = EffectRendererModule.process_effects_to_surface(base, job.effects, target)
         if processed == C_NULL

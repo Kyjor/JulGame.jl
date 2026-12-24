@@ -241,36 +241,7 @@ module ScreenButtonModule
 
         # Initialize text if a font path is provided and text is not empty
         if this.fontPath != C_NULL && this.text != ""
-            # Load the font using the cache
-            font = load_font_sdl(joinpath(JulGame.BasePath, "assets", "fonts"), this.fontPath, this.fitFontSize > 0 ? this.fitFontSize : this.fontSize, this.text)
-            
-            if font != C_NULL
-                # Render the text
-                textSurface = CallSDLFunction(SDL2.TTF_RenderUTF8_Blended, font, this.text, SDL2.SDL_Color(this.textColor[1], this.textColor[2], this.textColor[3], this.textColor[4]))
-                
-                if textSurface != C_NULL
-                    # Get the size of the rendered text
-                    surface = unsafe_wrap(Array, textSurface, 10; own = false)
-                    width = Float32(surface[1].w)
-                    height = Float32(surface[1].h)
-                    this.textSize = Math.Vector2(width, height)
-                    
-                    # Debug the exact text dimensions
-                    #println("Text dimensions for '$(this.text)': $(width)x$(height)")
-                    
-                    # Create texture from surface
-                    this.textTexture = CallSDLFunction(SDL2.SDL_CreateTextureFromSurface, JulGame.Renderer::Ptr{SDL2.SDL_Renderer}, textSurface)
-                    
-                    # Always center the text by default
-                    center_text_on_button(this)
-                    
-                    # Free the surface
-                    SDL2.SDL_FreeSurface(textSurface)
-                end
-                
-                # Close the font
-                SDL2.TTF_CloseFont(font)
-            end
+            _rebuild_button_text!(this, this.textColor)
             JulGame.fit_button_font!(this)
         end
 
@@ -431,18 +402,14 @@ module ScreenButtonModule
         end
         (this.text == "" || this.text == " ") && return
 
-        font = load_font_sdl(joinpath(JulGame.BasePath, "assets", "fonts"), fontPath, this.fitFontSize > 0 ? this.fitFontSize : this.fontSize, this.text)
-        font == C_NULL && return
-        textSurface = CallSDLFunction(SDL2.TTF_RenderUTF8_Blended, font, this.text, SDL2.SDL_Color(this.textColor[1], this.textColor[2], this.textColor[3], this.textColor[4]))
-        if textSurface != C_NULL
-            surface = unsafe_wrap(Array, textSurface, 10; own = false)
-            this.textSize = Math.Vector2(Float32(surface[1].w), Float32(surface[1].h))
-            this.textTexture = CallSDLFunction(SDL2.SDL_CreateTextureFromSurface, JulGame.Renderer::Ptr{SDL2.SDL_Renderer}, textSurface)
-            center_text_on_button(this)
-            SDL2.SDL_FreeSurface(textSurface)
-        end
-        SDL2.TTF_CloseFont(font)
+        _rebuild_button_text!(this, this.textColor)
         JulGame.fit_button_font!(this)
+    end
+
+    function UI.handle_window_resize(this::ScreenButton)
+        this.fontPath isa String || return
+        (this.text == "" || this.text == " ") && return
+        UI.reload_button_font(this)
     end
 
     """
@@ -478,37 +445,35 @@ module ScreenButtonModule
             return
         end
         
-        # Load the font using the cache
-        font = load_font_sdl(joinpath(JulGame.BasePath, "assets", "fonts"), this.fontPath, this.fitFontSize > 0 ? this.fitFontSize : this.fontSize, this.text)
-        
-        if font != C_NULL
-            # Render the text
-            textSurface = CallSDLFunction(SDL2.TTF_RenderUTF8_Blended, font, this.text, SDL2.SDL_Color(255, 255, 255, 255))
-            
-            if textSurface != C_NULL
-                # Get the size of the rendered text
-                surface = unsafe_wrap(Array, textSurface, 10; own = false)
-                width = Float32(surface[1].w)
-                height = Float32(surface[1].h)
-                this.textSize = Math.Vector2(width, height)
-                
-                # Debug the exact text dimensions
-                #println("Text dimensions for '$(this.text)': $(width)x$(height)")
-                
-                # Create texture from surface
-                this.textTexture = CallSDLFunction(SDL2.SDL_CreateTextureFromSurface, JulGame.Renderer::Ptr{SDL2.SDL_Renderer}, textSurface)
-                
-                # Always center the text on the button
-                center_text_on_button(this)
-                
-                # Free the surface
-                SDL2.SDL_FreeSurface(textSurface)
-            end
-            
-            # Close the font
-            SDL2.TTF_CloseFont(font)
-        end
+        _rebuild_button_text!(this, (255, 255, 255, 255))
         JulGame.fit_button_font!(this)
+    end
+
+    function _button_draw_size(this::ScreenButton)::Int
+        return this.fitFontSize > 0 ? this.fitFontSize : this.fontSize
+    end
+
+    function _rebuild_button_text!(this::ScreenButton, color::NTuple{4, Int})
+        fontPath = this.fontPath
+        fontPath isa String || return
+        drawSize = _button_draw_size(this)
+        font = load_font_sdl(joinpath(JulGame.BasePath, "assets", "fonts"), fontPath, JulGame.raster_font_size(drawSize), this.text)
+        font == C_NULL && return
+        textSurface = CallSDLFunction(SDL2.TTF_RenderUTF8_Blended, font, this.text, SDL2.SDL_Color(color[1], color[2], color[3], color[4]))
+        if textSurface != C_NULL
+            surface = unsafe_wrap(Array, textSurface, 10; own = false)
+            this.textSize = Math.Vector2(
+                Float32(JulGame.logical_from_raster(surface[1].w, drawSize)),
+                Float32(JulGame.logical_from_raster(surface[1].h, drawSize)),
+            )
+            this.textTexture = CallSDLFunction(SDL2.SDL_CreateTextureFromSurface, JulGame.Renderer::Ptr{SDL2.SDL_Renderer}, textSurface)
+            if this.textTexture !== _null_tex()
+                SDL2.SDL_SetTextureScaleMode(this.textTexture, SDL2.SDL_ScaleModeBest)
+            end
+            center_text_on_button(this)
+            SDL2.SDL_FreeSurface(textSurface)
+        end
+        SDL2.TTF_CloseFont(font)
     end
 
     """

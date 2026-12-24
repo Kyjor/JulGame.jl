@@ -749,7 +749,8 @@ module WindowManagerModule
             # Update all TextBoxes when window is resized
             if JulGame.MAIN !== nothing && JulGame.main_loop().scene !== nothing
                 for element in JulGame.main_loop().scene.uiElements
-                    if "$(typeof(element))" == "JulGame.UI.TextBoxModule.TextBox"
+                    type_name = "$(typeof(element))"
+                    if type_name == "JulGame.UI.TextBoxModule.TextBox" || type_name == "JulGame.UI.ScreenButtonModule.ScreenButton"
                         JulGame.UI.handle_window_resize(element)
                     end
                 end
