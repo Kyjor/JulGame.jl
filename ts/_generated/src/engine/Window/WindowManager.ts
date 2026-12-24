@@ -141,8 +141,7 @@ import { clamp, joinpath, unsafe_string } from "../../../../src/engine/core/juli
             return
         }
         
-        self.isFullscreen = !self.isFullscreen
-        set_fullscreen(self, self.isFullscreen)
+        set_fullscreen(self, !self.isFullscreen)
     }
 
     function toggle_fullscreen() {
@@ -160,9 +159,23 @@ import { clamp, joinpath, unsafe_string } from "../../../../src/engine/core/juli
             return
         }
         
-        let flag = fullscreen ? (globalThis as any).JulGameSdl.glue_SDL_WINDOW_FULLSCREEN_DESKTOP : 0;
-        (globalThis as any).JulGameSdl.glue_SDL_SetWindowFullscreen(self.window, flag)
-        self.isFullscreen = fullscreen
+        if (fullscreen == self.isFullscreen) {
+            return
+        }
+        if (fullscreen) {
+            let w = [0]
+            let h = [0]
+            ;(globalThis as any).JulGameSdl.glue_SDL_GetWindowSize(self.window, ...w, ...h)
+            if (w[0] > 0 && h[0] > 0) {
+                self.windowSize = {x: w[0], y: h[0]}
+            }
+            ;(globalThis as any).JulGameSdl.glue_SDL_SetWindowFullscreen(self.window, (globalThis as any).JulGameSdl.glue_SDL_WINDOW_FULLSCREEN_DESKTOP)
+            self.isFullscreen = true
+        } else {
+            ;(globalThis as any).JulGameSdl.glue_SDL_SetWindowFullscreen(self.window, 0)
+            ;(globalThis as any).JulGameSdl.glue_SDL_SetWindowSize(self.window, self.windowSize.x, self.windowSize.y)
+            self.isFullscreen = false
+        }
     }
 
     function set_fullscreen(fullscreen: boolean) {
@@ -745,7 +758,9 @@ import { clamp, joinpath, unsafe_string } from "../../../../src/engine/core/juli
         } else if (windowEvent == (globalThis as any).JulGameSdl.glue_SDL_WINDOWEVENT_RESIZED) {
             let width = event.data1
             let height = event.data2
-            self.windowSize = {x: width, y: height}
+            if (!self.isFullscreen) {
+                self.windowSize = {x: width, y: height}
+            }
             console.debug(`Window resized to ${width}x${height}`)
             
             // Update all TextBoxes when window is resized

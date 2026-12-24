@@ -24,6 +24,7 @@ module WindowManagerModule
         position::Math.Vector2
         fpsManager::Base.RefValue{SDL2.LibSDL2.FPSmanager}
         baseResolution::Math.Vector2
+        windowedMonitor::NTuple{4, Int}
 
         function WindowManager()
             this = new()
@@ -45,6 +46,7 @@ module WindowManagerModule
             SDL2.SDL_initFramerate(this.fpsManager)
 			SDL2.SDL_setFramerate(this.fpsManager, UInt32(this.targetFrameRate))
             this.baseResolution = Math.Vector2(1280, 720)
+            this.windowedMonitor = (0, 0, 0, 0)
             
             return this
         end
@@ -78,12 +80,15 @@ module WindowManagerModule
             flags |= SDL2.SDL_WINDOW_ALLOW_HIGHDPI
         end
 
-        # A requested size larger than the display, common with 4K plus Windows
-        # scaling, otherwise opens across onto the next monitor.
+        # SDL on X11 can report both monitors as one desktop. Center on a real
+        # monitor so the window does not open across the gap between screens.
+        monitor = primary_monitor()
+        this.windowedMonitor = monitor
         if !isFullscreen
-            fitted = fit_windowed_size(this.screenSize.x, this.screenSize.y, 0)
+            fitted = fit_windowed_size(Int(this.screenSize.x), Int(this.screenSize.y), monitor)
             this.screenSize = Math.Vector2(fitted[1], fitted[2])
             this.windowSize = this.screenSize
+            this.position = centered_position(monitor, fitted[1], fitted[2])
         end
 
         # Create the window
@@ -128,32 +133,175 @@ module WindowManagerModule
             return
         end
         
-        display_index = SDL2.SDL_GetWindowDisplayIndex(this.window)
-        fitted = this.isFullscreen ? (width, height) : fit_windowed_size(width, height, display_index)
+        monitor = this.isFullscreen ? this.windowedMonitor : monitor_for_window(this)
+        monitor[3] <= 0 && (monitor = primary_monitor())
+        fitted = fit_windowed_size(width, height, monitor)
         this.windowSize = Math.Vector2(fitted[1], fitted[2])
-        SDL2.SDL_SetWindowSize(this.window, Math.TypeConversions.safe_int32_convert(fitted[1]), Math.TypeConversions.safe_int32_convert(fitted[2]))
-        if !this.isFullscreen
-            center_window_on_display(this, display_index)
+        this.windowedMonitor = monitor
+        if this.isFullscreen
+            # Keep the fullscreen window alone. The chosen size is restored on exit.
+            return
         end
+        SDL2.SDL_SetWindowSize(this.window, Math.TypeConversions.safe_int32_convert(fitted[1]), Math.TypeConversions.safe_int32_convert(fitted[2]))
+        center_window_on_monitor(this, monitor)
     end
 
-    """Clamp a windowed size to the display so it cannot spill onto the next monitor."""
-    function fit_windowed_size(width::Int, height::Int, display_index::Integer)::Tuple{Int, Int}
-        rect = Ref{SDL2.SDL_Rect}()
-        if SDL2.SDL_GetDisplayUsableBounds(Int32(display_index), rect) != 0
-            return (max(1, width), max(1, height))
-        end
-        max_w = max(1, Int(rect[].w))
-        max_h = max(1, Int(rect[].h))
+    """Clamp a windowed size to one monitor so it cannot spill onto the next screen."""
+    function fit_windowed_size(width::Integer, height::Integer, monitor::NTuple{4, Int})::Tuple{Int, Int}
+        width = Int(width)
+        height = Int(height)
+        max_w = max(1, monitor[3])
+        max_h = max(1, monitor[4])
         return (clamp(width, 1, max_w), clamp(height, 1, max_h))
     end
 
+    function fit_windowed_size(width::Int, height::Int, display_index::Integer)::Tuple{Int, Int}
+        monitors = monitor_rects()
+        if 1 <= display_index + 1 <= length(monitors)
+            return fit_windowed_size(width, height, monitors[display_index + 1])
+        end
+        return fit_windowed_size(width, height, primary_monitor())
+    end
+
+    function centered_position(monitor::NTuple{4, Int}, width::Integer, height::Integer)::Math.Vector2
+        width = Int(width)
+        height = Int(height)
+        x = monitor[1] + max(0, (monitor[3] - width) ÷ 2)
+        y = monitor[2] + max(0, (monitor[4] - height) ÷ 2)
+        return Math.Vector2(x, y)
+    end
+
+    function center_window_on_monitor(this::WindowManager, monitor::NTuple{4, Int})
+        pos = centered_position(monitor, Int(this.windowSize.x), Int(this.windowSize.y))
+        SDL2.SDL_SetWindowPosition(this.window, Int32(pos.x), Int32(pos.y))
+        this.position = pos
+        this.windowedMonitor = monitor
+    end
+
     function center_window_on_display(this::WindowManager, display_index::Integer)
-        rect = Ref{SDL2.SDL_Rect}()
-        SDL2.SDL_GetDisplayUsableBounds(Int32(display_index), rect) == 0 || return
-        x = Int(rect[].x) + max(0, (Int(rect[].w) - Int(this.windowSize.x)) ÷ 2)
-        y = Int(rect[].y) + max(0, (Int(rect[].h) - Int(this.windowSize.y)) ÷ 2)
-        SDL2.SDL_SetWindowPosition(this.window, Int32(x), Int32(y))
+        monitors = monitor_rects()
+        monitor = (1 <= display_index + 1 <= length(monitors)) ? monitors[display_index + 1] : primary_monitor()
+        center_window_on_monitor(this, monitor)
+    end
+
+    """Monitor rectangles as (x, y, w, h). X11 often exposes both screens as one SDL display."""
+    function monitor_rects()::Vector{NTuple{4, Int}}
+        sdl_rects = NTuple{4, Int}[]
+        nd = SDL2.SDL_GetNumVideoDisplays()
+        for i in 0:(nd - 1)
+            rect = Ref{SDL2.SDL_Rect}()
+            if SDL2.SDL_GetDisplayUsableBounds(Int32(i), rect) == 0 || SDL2.SDL_GetDisplayBounds(Int32(i), rect) == 0
+                push!(sdl_rects, (Int(rect[].x), Int(rect[].y), Int(rect[].w), Int(rect[].h)))
+            end
+        end
+        length(sdl_rects) > 1 && return sdl_rects
+
+        linux_rects = linux_monitor_rects()
+        length(linux_rects) > 1 && return linux_rects
+        !isempty(sdl_rects) && return sdl_rects
+        !isempty(linux_rects) && return linux_rects
+        return [(0, 0, 1280, 720)]
+    end
+
+    function linux_monitor_rects()::Vector{NTuple{4, Int}}
+        Sys.islinux() || return NTuple{4, Int}[]
+        try
+            out = read(`xrandr --listmonitors`, String)
+            rects = NTuple{4, Int}[]
+            for line in split(out, '\n')
+                matched = match(r"(\d+)/\d+x(\d+)/\d+\+(-?\d+)\+(-?\d+)", line)
+                matched === nothing && continue
+                push!(rects, (
+                    parse(Int, matched.captures[3]),
+                    parse(Int, matched.captures[4]),
+                    parse(Int, matched.captures[1]),
+                    parse(Int, matched.captures[2]),
+                ))
+            end
+            return rects
+        catch
+            return NTuple{4, Int}[]
+        end
+    end
+
+    function primary_monitor()::NTuple{4, Int}
+        monitors = monitor_rects()
+        Sys.islinux() && try
+            out = read(`xrandr --listmonitors`, String)
+            for line in split(out, '\n')
+                occursin('*', line) || continue
+                matched = match(r"(\d+)/\d+x(\d+)/\d+\+(-?\d+)\+(-?\d+)", line)
+                matched === nothing && continue
+                return (
+                    parse(Int, matched.captures[3]),
+                    parse(Int, matched.captures[4]),
+                    parse(Int, matched.captures[1]),
+                    parse(Int, matched.captures[2]),
+                )
+            end
+        catch
+        end
+        for monitor in monitors
+            monitor[1] == 0 && monitor[2] == 0 && return monitor
+        end
+        return monitors[1]
+    end
+
+    function monitor_for_window(this::WindowManager)::NTuple{4, Int}
+        monitors = monitor_rects()
+        x = Ref{Cint}(0)
+        y = Ref{Cint}(0)
+        w = Ref{Cint}(0)
+        h = Ref{Cint}(0)
+        SDL2.SDL_GetWindowPosition(this.window, x, y)
+        SDL2.SDL_GetWindowSize(this.window, w, h)
+        best = primary_monitor()
+        best_overlap = -1
+        for monitor in monitors
+            overlap_w = min(Int(x[]) + Int(w[]), monitor[1] + monitor[3]) - max(Int(x[]), monitor[1])
+            overlap_h = min(Int(y[]) + Int(h[]), monitor[2] + monitor[4]) - max(Int(y[]), monitor[2])
+            overlap = max(0, overlap_w) * max(0, overlap_h)
+            if overlap > best_overlap
+                best_overlap = overlap
+                best = monitor
+            end
+        end
+        return best
+    end
+
+    function remember_windowed_geometry!(this::WindowManager)
+        this.isFullscreen && return
+        w = Ref{Cint}(0)
+        h = Ref{Cint}(0)
+        x = Ref{Cint}(0)
+        y = Ref{Cint}(0)
+        SDL2.SDL_GetWindowSize(this.window, w, h)
+        SDL2.SDL_GetWindowPosition(this.window, x, y)
+        if w[] > 0 && h[] > 0
+            this.windowSize = Math.Vector2(Int(w[]), Int(h[]))
+            this.position = Math.Vector2(Int(x[]), Int(y[]))
+        end
+        this.windowedMonitor = monitor_for_window(this)
+    end
+
+    function restore_windowed_geometry!(this::WindowManager)
+        monitor = this.windowedMonitor
+        monitor[3] <= 0 && (monitor = monitor_for_window(this))
+        fitted = fit_windowed_size(Int(this.windowSize.x), Int(this.windowSize.y), monitor)
+        this.windowSize = Math.Vector2(fitted[1], fitted[2])
+        SDL2.SDL_SetWindowSize(this.window, Int32(fitted[1]), Int32(fitted[2]))
+        center_window_on_monitor(this, monitor)
+    end
+
+    function reapply_logical_size!()
+        JulGame.MAIN === nothing && return
+        scene = JulGame.main_loop().scene
+        scene === nothing && return
+        camera = scene.camera
+        camera === nothing && return
+        camera.size.x > 0 && camera.size.y > 0 || return
+        JulGame.Renderer == C_NULL && return
+        set_logical_size(Int32(camera.size.x), Int32(camera.size.y))
     end
 
     function resize_window(width::Int, height::Int)
@@ -171,8 +319,7 @@ module WindowManagerModule
             return
         end
         
-        this.isFullscreen = !this.isFullscreen
-        set_fullscreen(this, this.isFullscreen)
+        set_fullscreen(this, !this.isFullscreen)
     end
 
     function toggle_fullscreen()
@@ -190,9 +337,27 @@ module WindowManagerModule
             return
         end
         
-        flag = fullscreen ? SDL2.SDL_WINDOW_FULLSCREEN_DESKTOP : 0
-        SDL2.SDL_SetWindowFullscreen(this.window, flag)
-        this.isFullscreen = fullscreen
+        if fullscreen == this.isFullscreen
+            return
+        end
+
+        if fullscreen
+            remember_windowed_geometry!(this)
+            # Put the window fully on one monitor first. A window sitting on the
+            # gap between screens otherwise fullscreens onto the wrong display.
+            monitor = this.windowedMonitor
+            monitor[3] <= 0 && (monitor = monitor_for_window(this))
+            center_window_on_monitor(this, monitor)
+            SDL2.SDL_SetWindowFullscreen(this.window, SDL2.SDL_WINDOW_FULLSCREEN_DESKTOP)
+            this.isFullscreen = true
+        else
+            SDL2.SDL_SetWindowFullscreen(this.window, 0)
+            restore_windowed_geometry!(this)
+            SDL2.SDL_PumpEvents()
+            this.isFullscreen = false
+        end
+        SDL2.SDL_PumpEvents()
+        reapply_logical_size!()
     end
 
     function set_fullscreen(fullscreen::Bool)
@@ -229,12 +394,11 @@ module WindowManagerModule
             else
                 @warn "Failed to get display mode: $(unsafe_string(SDL2.SDL_GetError()))"
             end
-        else
+        elseif this.isBorderless
             # Restore window borders and original size
             this.isBorderless = false
             SDL2.SDL_SetWindowBordered(this.window, SDL2.SDL_TRUE)
-            SDL2.SDL_SetWindowSize(this.window, Math.TypeConversions.safe_int32_convert(this.windowSize.x), Math.TypeConversions.safe_int32_convert(this.windowSize.y))
-            SDL2.SDL_SetWindowPosition(this.window, Math.TypeConversions.safe_int32_convert(this.position.x), Math.TypeConversions.safe_int32_convert(this.position.y))
+            restore_windowed_geometry!(this)
         end
     end
 
@@ -411,13 +575,7 @@ module WindowManagerModule
             return
         end
         
-        SDL2.SDL_SetWindowPosition(this.window, SDL2.SDL_WINDOWPOS_CENTERED, SDL2.SDL_WINDOWPOS_CENTERED)
-        
-        # Update stored position
-        x = Ref{Cint}(0)
-        y = Ref{Cint}(0)
-        SDL2.SDL_GetWindowPosition(this.window, x, y)
-        this.position = Math.Vector2(x[], y[])
+        center_window_on_monitor(this, monitor_for_window(this))
     end
 
     function center_window()
@@ -775,7 +933,9 @@ module WindowManagerModule
         elseif windowEvent == SDL2.SDL_WINDOWEVENT_RESIZED
             width = event.data1
             height = event.data2
-            this.windowSize = Math.Vector2(width, height)
+            if !this.isFullscreen
+                this.windowSize = Math.Vector2(width, height)
+            end
             @debug "Window resized to $(width)x$(height)"
             
             # Update all TextBoxes when window is resized
