@@ -78,6 +78,14 @@ module WindowManagerModule
             flags |= SDL2.SDL_WINDOW_ALLOW_HIGHDPI
         end
 
+        # A requested size larger than the display, common with 4K plus Windows
+        # scaling, otherwise opens across onto the next monitor.
+        if !isFullscreen
+            fitted = fit_windowed_size(this.screenSize.x, this.screenSize.y, 0)
+            this.screenSize = Math.Vector2(fitted[1], fitted[2])
+            this.windowSize = this.screenSize
+        end
+
         # Create the window
         this.window = SDL2.SDL_CreateWindow(
             this.windowName, 
@@ -120,8 +128,32 @@ module WindowManagerModule
             return
         end
         
-        this.windowSize = Math.Vector2(width, height)
-        SDL2.SDL_SetWindowSize(this.window, Math.TypeConversions.safe_int32_convert(width), Math.TypeConversions.safe_int32_convert(height))
+        display_index = SDL2.SDL_GetWindowDisplayIndex(this.window)
+        fitted = this.isFullscreen ? (width, height) : fit_windowed_size(width, height, display_index)
+        this.windowSize = Math.Vector2(fitted[1], fitted[2])
+        SDL2.SDL_SetWindowSize(this.window, Math.TypeConversions.safe_int32_convert(fitted[1]), Math.TypeConversions.safe_int32_convert(fitted[2]))
+        if !this.isFullscreen
+            center_window_on_display(this, display_index)
+        end
+    end
+
+    """Clamp a windowed size to the display so it cannot spill onto the next monitor."""
+    function fit_windowed_size(width::Int, height::Int, display_index::Integer)::Tuple{Int, Int}
+        rect = Ref{SDL2.SDL_Rect}()
+        if SDL2.SDL_GetDisplayUsableBounds(Int32(display_index), rect) != 0
+            return (max(1, width), max(1, height))
+        end
+        max_w = max(1, Int(rect[].w))
+        max_h = max(1, Int(rect[].h))
+        return (clamp(width, 1, max_w), clamp(height, 1, max_h))
+    end
+
+    function center_window_on_display(this::WindowManager, display_index::Integer)
+        rect = Ref{SDL2.SDL_Rect}()
+        SDL2.SDL_GetDisplayUsableBounds(Int32(display_index), rect) == 0 || return
+        x = Int(rect[].x) + max(0, (Int(rect[].w) - Int(this.windowSize.x)) ÷ 2)
+        y = Int(rect[].y) + max(0, (Int(rect[].h) - Int(this.windowSize.y)) ÷ 2)
+        SDL2.SDL_SetWindowPosition(this.window, Int32(x), Int32(y))
     end
 
     function resize_window(width::Int, height::Int)

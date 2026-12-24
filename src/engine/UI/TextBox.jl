@@ -49,6 +49,7 @@ module TextBoxModule
         isDynamic::Bool
         openedFontPath::String
         fitFontSize::Int
+        fitOffsetX::Float64
         fitOffsetY::Float64
         #  effects support
         effects::Vector{Any}  # Will hold Effect objects
@@ -93,6 +94,7 @@ module TextBoxModule
             this.isDynamic = isDynamic
             this.openedFontPath = ""
             this.fitFontSize = 0
+            this.fitOffsetX = 0.0
             this.fitOffsetY = 0.0
             
             this.textTexture = C_NULL
@@ -224,7 +226,7 @@ module TextBoxModule
         # Handle world coordinates for world entities, similar to Sprite component
         if this.isWorldEntity && camera !== nothing
             S = JulGame.pixels_per_world_unit(camera)
-            posX = (this.position.x - (camera.position.x + camera.offset.x)) * S
+            posX = (this.position.x + this.fitOffsetX - (camera.position.x + camera.offset.x)) * S
             posY = (this.position.y + this.fitOffsetY - (camera.position.y + camera.offset.y)) * S
             @assert SDL2.SDL_RenderCopyF(
                 JulGame.Renderer::Ptr{SDL2.SDL_Renderer}, 
@@ -247,7 +249,7 @@ module TextBoxModule
             else
                 adjusted_position = this.position
             end
-            adjusted_position = Math.Vector2(adjusted_position.x, adjusted_position.y + this.fitOffsetY)
+            adjusted_position = Math.Vector2(adjusted_position.x + this.fitOffsetX, adjusted_position.y + this.fitOffsetY)
             @assert SDL2.SDL_RenderCopyF(
                 JulGame.Renderer::Ptr{SDL2.SDL_Renderer}, 
                 texture_to_render, 
@@ -446,59 +448,101 @@ module TextBoxModule
         this.textTexture = C_NULL
     end
 
+    function _text_width(font, text::String)::Int
+        isempty(text) && return 0
+        w = Ref{Cint}(0)
+        h = Ref{Cint}(0)
+        SDL2.TTF_SizeUTF8(font, text, w, h)
+        return Int(w[])
+    end
+
+    function _wrap_paragraph_by_char(text::String, font, maxWidth::Int)::Vector{String}
+        lines = String[]
+        current_line = ""
+        current_width = 0
+        for c in text
+            char_str = string(c)
+            char_width = _text_width(font, char_str)
+            if current_width + char_width > maxWidth && !isempty(current_line)
+                push!(lines, current_line)
+                current_line = char_str
+                current_width = char_width
+            else
+                current_line *= char_str
+                current_width += char_width
+            end
+        end
+        isempty(current_line) || push!(lines, current_line)
+        return lines
+    end
+
+    function _wrap_paragraph_by_word(text::String, font, maxWidth::Int)::Vector{String}
+        lines = String[]
+        current_line = ""
+        current_width = 0
+        for word in split(text)
+            token = String(word)
+            token_width = _text_width(font, token)
+            if token_width > maxWidth
+                isempty(current_line) || push!(lines, current_line)
+                broken = _wrap_paragraph_by_char(token, font, maxWidth)
+                if !isempty(broken)
+                    append!(lines, broken[1:end-1])
+                    current_line = broken[end]
+                    current_width = _text_width(font, current_line)
+                else
+                    current_line = ""
+                    current_width = 0
+                end
+                continue
+            end
+            spacer = isempty(current_line) ? 0 : _text_width(font, " ")
+            if current_width + spacer + token_width > maxWidth && !isempty(current_line)
+                push!(lines, current_line)
+                current_line = token
+                current_width = token_width
+            else
+                current_line = isempty(current_line) ? token : current_line * " " * token
+                current_width += spacer + token_width
+            end
+        end
+        isempty(current_line) || push!(lines, current_line)
+        return lines
+    end
+
+    function _pull_orphan_character!(lines::Vector{String})
+        length(lines) < 2 && return
+        last = strip(lines[end])
+        length(collect(last)) == 1 || return
+        prev = lines[end-1]
+        prev_chars = collect(prev)
+        length(prev_chars) <= 1 && return
+        moved = string(prev_chars[end])
+        lines[end-1] = rstrip(String(prev_chars[1:end-1]))
+        lines[end] = moved * last
+        isempty(lines[end-1]) && deleteat!(lines, length(lines) - 1)
+    end
+
+    function _wrap_paragraph(text::String, font, maxWidth::Int, wrapWords::Bool)::Vector{String}
+        isempty(text) && return String[""]
+        lines = if wrapWords && occursin(' ', text)
+            _wrap_paragraph_by_word(text, font, maxWidth)
+        else
+            _wrap_paragraph_by_char(text, font, maxWidth)
+        end
+        _pull_orphan_character!(lines)
+        return lines
+    end
+
     # Helper function to manually wrap text at character boundaries
     function wrap_text(text::String, font, maxWidth::Int, wrapWords::Bool)
         if maxWidth <= 0 || isempty(text)
             return text
         end
-
         lines = String[]
-        current_line = ""
-        current_width = 0
-        
-        # Word wrapping needs spaces. A Japanese phrase is one token, so wrap it by character.
-        if wrapWords && occursin(' ', text)
-            words = split(text)
-            for word in words
-                w, h = Ref{Cint}(0), Ref{Cint}(0)
-                word_with_space = word * " "
-                SDL2.TTF_SizeUTF8(font, word_with_space, w, h)
-                
-                if current_width + w[] > maxWidth && !isempty(current_line)
-                    push!(lines, rstrip(current_line))
-                    current_line = word * " "
-                    current_width = w[]
-                else
-                    current_line *= word * " "
-                    current_width += w[]
-                end
-            end
-            
-            if !isempty(current_line)
-                push!(lines, rstrip(current_line))
-            end
-        else
-            # Character by character wrapping
-            for c in text
-                char_str = string(c)
-                w, h = Ref{Cint}(0), Ref{Cint}(0)
-                SDL2.TTF_SizeUTF8(font, char_str, w, h)
-                
-                if current_width + w[] > maxWidth && !isempty(current_line)
-                    push!(lines, current_line)
-                    current_line = char_str
-                    current_width = w[]
-                else
-                    current_line *= char_str
-                    current_width += w[]
-                end
-            end
-            
-            if !isempty(current_line)
-                push!(lines, current_line)
-            end
+        for paragraph in split(text, '\n'; keepempty=true)
+            append!(lines, _wrap_paragraph(String(paragraph), font, maxWidth, wrapWords))
         end
-        
         return join(lines, "\n")
     end
 
@@ -511,9 +555,10 @@ module TextBoxModule
             text = replace(replace(text, "\r\n" => "\n"), '\r' => '\n')
         end
         if maxLineWidth > 0 || occursin('\n', text)
-            wrap_by_char = maxLineWidth > 0 && (!wrapWords || !occursin(' ', text))
-            body = wrap_by_char ? wrap_text(text, font, maxLineWidth, false) : text
-            return SDL2.TTF_RenderUTF8_Blended_Wrapped(font, body, color, Math.TypeConversions.safe_int32_convert(max(maxLineWidth, 0)))
+            # Pre-wrap ourselves so SDL does not leave a single leftover character
+            # on the next line when hinting makes a line a pixel or two too wide.
+            body = maxLineWidth > 0 ? wrap_text(text, font, maxLineWidth, wrapWords) : text
+            return SDL2.TTF_RenderUTF8_Blended_Wrapped(font, body, color, Int32(0))
         end
         return SDL2.TTF_RenderUTF8_Blended(font, text, color)
     end

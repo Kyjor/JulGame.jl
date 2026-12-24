@@ -101,7 +101,8 @@ function raster_wrap_width(logicalWidth::Int, logicalFontSize::Int)::Int
     logicalWidth <= 0 && return logicalWidth
     logicalFontSize <= 0 && return logicalWidth
     raster = raster_font_size(logicalFontSize)
-    return max(1, round(Int, Float64(logicalWidth) * Float64(raster) / Float64(logicalFontSize)))
+    # A couple of extra pixels keep hinting from wrapping a single leftover glyph.
+    return max(1, round(Int, Float64(logicalWidth) * Float64(raster) / Float64(logicalFontSize)) + 2)
 end
 
 """Convert a raster pixel extent back to logical UI pixels."""

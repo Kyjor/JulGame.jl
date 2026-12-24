@@ -18,6 +18,8 @@ module ScreenButtonModule
         fontPath::Union{String, Ptr{Nothing}}
         fontSize::Int
         fitFontSize::Int
+        fitOffsetX::Float64
+        fitOffsetY::Float64
         isInitialized::Bool
         text::String
         textOffset::Math.Vector2
@@ -53,6 +55,8 @@ module ScreenButtonModule
             this.currentTexture = _null_tex()
             this.fontSize = fontSize
             this.fitFontSize = 0
+            this.fitOffsetX = 0.0
+            this.fitOffsetY = 0.0
             this.id = id
             this.size = size
             this.fontPath = fontPath
@@ -210,8 +214,8 @@ module ScreenButtonModule
         if this.textTexture !== _null_tex() && this.text != ""
             center_text_on_button(this)
             # Position the text exactly in the center of the button
-            text_x = this.position.x + this.textOffset.x
-            text_y = this.position.y + this.textOffset.y
+            text_x = this.position.x + this.textOffset.x + this.fitOffsetX
+            text_y = this.position.y + this.textOffset.y + this.fitOffsetY
             
             # Ensure sizes and positions are precise
             rect = SDL2.SDL_FRect(
