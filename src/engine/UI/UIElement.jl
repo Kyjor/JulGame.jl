@@ -48,6 +48,30 @@ end
 """Shared state of a UI element. Every concrete element embeds one as its `base` field."""
 @inline ui_instance(element::JulGame.IUIElement) = getfield(element, :base)::UIElementInstance
 
+# `getfield(inst, property)` with a runtime symbol is a wide Union. `juliac --trim` cannot
+# resolve `==` on that Union, so compare through the concrete field types.
+function ui_values_equal(a, b)::Bool
+    if a === nothing || b === nothing
+        return a === nothing && b === nothing
+    elseif a isa Bool && b isa Bool
+        return a == b
+    elseif a isa Int64 && b isa Int64
+        return a == b
+    elseif a isa Float64 && b isa Float64
+        return a == b
+    elseif a isa String && b isa String
+        return a == b
+    elseif a isa NTuple{4, Int64} && b isa NTuple{4, Int64}
+        return a == b
+    elseif a isa Vector2 && b isa Vector2
+        return a == b
+    elseif a isa JulGame.Enum && b isa JulGame.Enum
+        return a === b
+    else
+        return a === b
+    end
+end
+
 """Hook run after a property is set. Concrete elements extend it (e.g. TextBox re-renders its text)."""
 on_property_set(::JulGame.IUIElement, ::Symbol) = nothing
 
@@ -140,7 +164,7 @@ function set_ui_property!(element::JulGame.IUIElement, property::Symbol, value)
             defined = isdefined(inst, property)
             prev = defined ? getfield(inst, property) : nothing
             JulGame.set_field_converted!(inst, property, value)
-            defined && getfield(inst, property) == prev && return value
+            defined && ui_values_equal(getfield(inst, property), prev) && return value
         end
     else
         assign_element_field!(element, property, value)
