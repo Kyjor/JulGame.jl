@@ -205,6 +205,8 @@ module WindowManagerModule
 
     function linux_monitor_rects()::Vector{NTuple{4, Int}}
         Sys.islinux() || return NTuple{4, Int}[]
+        # `read(::Cmd)` is not trim-safe. Trimmed builds use the SDL display bounds.
+        JulGame.TRIM_BUILD && return NTuple{4, Int}[]
         try
             out = read(`xrandr --listmonitors`, String)
             rects = NTuple{4, Int}[]
@@ -226,7 +228,7 @@ module WindowManagerModule
 
     function primary_monitor()::NTuple{4, Int}
         monitors = monitor_rects()
-        Sys.islinux() && try
+        Sys.islinux() && !JulGame.TRIM_BUILD && try
             out = read(`xrandr --listmonitors`, String)
             for line in split(out, '\n')
                 occursin('*', line) || continue
