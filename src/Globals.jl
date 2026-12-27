@@ -17,38 +17,59 @@ SCENE_CACHE::Dict{String, JSONValue} = Dict{String, JSONValue}()
 IMAGE_CACHE::Dict{String, Vector{UInt8}} = Dict{String, Vector{UInt8}}()
 FONT_CACHE::Dict{String, Vector{UInt8}} = Dict{String, Vector{UInt8}}()
 
+# A trimmed executable cannot replace methods during bootstrap, so a game installs a
+# resolver object instead of redefining the methods below. Compile-time trim dispatch
+# is rewritten once the game resolver type exists.
+abstract type AbstractFontResolver end
+struct DefaultFontResolver <: AbstractFontResolver end
+const FONT_RESOLVER = Ref{AbstractFontResolver}(DefaultFontResolver())
+
+font_path_hook(::DefaultFontResolver, fontPath::String)::String = fontPath
+font_path_hook(::DefaultFontResolver, fontPath::String, text::AbstractString)::String = fontPath
+fit_textbox_hook(::DefaultFontResolver, textbox) = nothing
+fit_button_hook(::DefaultFontResolver, button) = nothing
+
+# Defined in TrimSupport.jl after the trim helpers exist. The wrapper is concrete so
+# `juliac --trim` can resolve the call; the generated body then switches on the resolver type.
+struct ErasedFontResolver
+    value::Any
+end
+function dispatch_resolved_font_path end
+function dispatch_resolved_font_text end
+function dispatch_resolved_fit_textbox! end
+function dispatch_resolved_fit_button! end
+
 """
     resolve_font_path(fontPath::String) -> String
 
 Font file to open for `fontPath`. The default keeps the requested file. A game can
-replace this method to choose a font from the current language. `@noinline` keeps
-callers from baking in the default body before the game replaces it.
+assign `FONT_RESOLVER` to choose a font from the current language. `@noinline` keeps
+callers from baking in the default body before the game installs its resolver.
 """
-@noinline resolve_font_path(fontPath::String)::String = fontPath
+@noinline resolve_font_path(fontPath::String)::String = dispatch_resolved_font_path(ErasedFontResolver(FONT_RESOLVER[]), fontPath)::String
 
 """
     resolve_font_path(fontPath::String, text::AbstractString) -> String
 
 Font file to open for `fontPath` when drawing `text`. The default ignores the
-string and keeps `resolve_font_path(fontPath)`. A game can replace this to pick a
-fallback font for glyphs the requested file cannot draw.
+string and keeps `resolve_font_path(fontPath)`. A game can assign `FONT_RESOLVER`
+to pick a fallback font for glyphs the requested file cannot draw.
 """
-@noinline resolve_font_path(fontPath::String, text::AbstractString)::String = resolve_font_path(fontPath)
+@noinline resolve_font_path(fontPath::String, text::AbstractString)::String = dispatch_resolved_font_text(ErasedFontResolver(FONT_RESOLVER[]), fontPath, text)::String
 
 """
     fit_textbox_font!(textbox)
 
 Optional game hook after a text box rebuilds its font surface. The default does nothing.
 """
-@noinline fit_textbox_font!(textbox) = nothing
+@noinline fit_textbox_font!(textbox) = dispatch_resolved_fit_textbox!(ErasedFontResolver(FONT_RESOLVER[]), textbox)
 
 """
     fit_button_font!(button)
 
 Optional game hook after a screen button rebuilds its label. The default does nothing.
 """
-@noinline fit_button_font!(button) = nothing
-
+@noinline fit_button_font!(button) = dispatch_resolved_fit_button!(ErasedFontResolver(FONT_RESOLVER[]), button)
 """
     text_output_scale() -> Float64
 

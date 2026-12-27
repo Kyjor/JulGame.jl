@@ -132,6 +132,36 @@ end
     return Expr(:block, Expr(:meta, :noinline), body)
 end
 
+function _font_resolver_switch(hook::Symbol, extra_args::Vector{Symbol}, fallback)
+    body = fallback
+    for subtype in reverse(concrete_subtypes(AbstractFontResolver))
+        call_args = Any[:(resolver::$subtype)]
+        append!(call_args, extra_args)
+        body = Expr(:if, :(resolver isa $subtype), Expr(:call, hook, call_args...), body)
+    end
+    return Expr(:block, Expr(:meta, :noinline), :(resolver = erased.value), body)
+end
+
+@generated function dispatch_resolved_font_path(erased::ErasedFontResolver, fontPath::String)::String
+    !TRIM_BUILD && return :(font_path_hook(erased.value, fontPath)::String)
+    return _font_resolver_switch(:font_path_hook, [:fontPath], :(font_path_hook(DefaultFontResolver(), fontPath)::String))
+end
+
+@generated function dispatch_resolved_font_text(erased::ErasedFontResolver, fontPath::String, text::AbstractString)::String
+    !TRIM_BUILD && return :(font_path_hook(erased.value, fontPath, text)::String)
+    return _font_resolver_switch(:font_path_hook, [:fontPath, :text], :(font_path_hook(DefaultFontResolver(), fontPath, text)::String))
+end
+
+@generated function dispatch_resolved_fit_textbox!(erased::ErasedFontResolver, textbox)
+    !TRIM_BUILD && return :(fit_textbox_hook(erased.value, textbox))
+    return _font_resolver_switch(:fit_textbox_hook, [:textbox], :(fit_textbox_hook(DefaultFontResolver(), textbox)))
+end
+
+@generated function dispatch_resolved_fit_button!(erased::ErasedFontResolver, button)
+    !TRIM_BUILD && return :(fit_button_hook(erased.value, button))
+    return _font_resolver_switch(:fit_button_hook, [:button], :(fit_button_hook(DefaultFontResolver(), button)))
+end
+
 """
     is_trimmed()::Bool
 
